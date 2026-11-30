@@ -4,13 +4,13 @@
 //
 //  The website's look (website/app/globals.css), so the app and hoppin.chat
 //  read as one thing: a cool near-white page (near-black in dark mode), ink
-//  buttons and links, and one Sky blue accent kept rare. Every colour here is
-//  a colour set in Assets.xcassets holding the website's light and dark values.
+//  buttons and links, and the icon's violet kept rare. Every colour here is a
+//  colour set in Assets.xcassets holding the website's light and dark values.
 //
 //  The catalogue's AccentColor, which every system tint follows (list
-//  buttons, links, the text cursor), is the ink, so nothing turns blue by
-//  accident. Sky is used on purpose and only for marks: your own bubbles
-//  until you pick another colour, unread counts, onboarding's icons.
+//  buttons, links, the text cursor), is the ink, so nothing turns violet by
+//  accident. The violet is used on purpose and only for marks: your own
+//  bubbles until you pick another colour, unread counts, the hoppin mark.
 //  Never for text.
 //
 
@@ -27,14 +27,14 @@ nonisolated enum Palette {
     static let ink = Color("HopInk")
     /// Text and icons on ink.
     static let onInk = Color("HopOnInk")
-    /// The Sky accent, for marks only: onboarding's icons. A lighter sky in
-    /// dark mode. Never for text.
+    /// The icon's violet, for marks only: the hoppin mark, onboarding's
+    /// icons. Lavender in dark mode. Never for text.
     static let accent = Color("HopAccent")
-    /// A wash of Sky behind a Sky mark. Never a background.
+    /// A wash of violet behind a violet mark. Never a background.
     static let accentSoft = Color("HopAccentSoft")
-    /// The light-mode Sky in both modes, for fills that carry white:
+    /// The light-mode violet in both modes, for fills that carry white:
     /// unread counts, swipe actions.
-    static let accentFill = Color("HopAccentFill")
+    static let violet = Color("HopViolet")
     /// Quiet labels, like the tabs that aren't selected.
     static let muted = Color("HopMuted")
     /// One-point borders round surfaces.
@@ -43,7 +43,7 @@ nonisolated enum Palette {
     /// Only for a warning the app itself shows, like a changed security code.
     static let warn = Color("HopWarn")
     static let warnSoft = Color("HopWarnSoft")
-    /// Shadows carry a trace of the Sky blue, as on the website.
+    /// Shadows carry a trace of the violet, as on the website.
     static let shadow = Color("HopShadow")
 }
 

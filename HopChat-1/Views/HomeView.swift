@@ -301,7 +301,7 @@ struct ChatListView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Palette.accentFill, in: Capsule())
+                        .background(Palette.violet, in: Capsule())
                 }
                 Text("\(archivedCount)")
                     .foregroundStyle(.secondary)
@@ -363,7 +363,7 @@ struct ChatListView: View {
                         } label: {
                             Label("Read", systemImage: "envelope.open")
                         }
-                        .tint(Palette.accentFill)
+                        .tint(Palette.violet)
                     }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -627,7 +627,7 @@ struct ChatListRow: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .frame(minWidth: 22, minHeight: 22)
-                        .background(Palette.accentFill, in: Capsule())
+                        .background(Palette.violet, in: Capsule())
                 }
             }
         }

@@ -70,7 +70,7 @@ struct FloatingTabBar: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 4)
                             .frame(minWidth: 16, minHeight: 16)
-                            .background(Palette.accentFill, in: Capsule())
+                            .background(Palette.violet, in: Capsule())
                             .offset(x: 11, y: -5)
                             .accessibilityHidden(true)
                     }

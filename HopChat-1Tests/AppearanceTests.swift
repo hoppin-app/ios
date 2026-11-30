@@ -15,7 +15,7 @@ import PencilKit
 @Suite("BubbleColor")
 struct BubbleColorTests {
 
-    @Test("empty or unreadable falls back to Sky")
+    @Test("empty or unreadable falls back to the violet")
     func fallback() {
         #expect(BubbleColor.hex(from: "") == BubbleColor.defaultHex)
         #expect(BubbleColor.hex(from: "not a colour") == BubbleColor.defaultHex)

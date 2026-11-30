@@ -6923,16 +6923,6 @@
         }
       }
     },
-    "Sky" : {
-      "localizations" : {
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Azul-céu"
-          }
-        }
-      }
-    },
     "Something else" : {
       "extractionState" : "manual",
       "localizations" : {

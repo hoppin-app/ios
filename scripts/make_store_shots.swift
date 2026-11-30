@@ -51,7 +51,7 @@ let targets = [
 let canvasColor = Color(red: 0.965, green: 0.965, blue: 0.973)   // #f6f6f8
 let ink = Color(red: 0.071, green: 0.071, blue: 0.086)          // #121216
 let muted = Color(red: 0.353, green: 0.353, blue: 0.400)        // #5a5a66
-let accent = Color(red: 0.184, green: 0.420, blue: 0.859)       // #2f6bdb, Sky
+let accent = Color(red: 0.353, green: 0.247, blue: 0.812)       // #5a3fcf
 let coral = Color(red: 1.0, green: 0.45, blue: 0.32)
 
 struct Slide {
@@ -60,26 +60,26 @@ struct Slide {
     let subtitle: String
     /// Where the two glows sit, as fractions of the canvas, so the set doesn't
     /// look stamped out of one mould.
-    let accentAt: UnitPoint
+    let violetAt: UnitPoint
     let coralAt: UnitPoint
 }
 
 let slides: [Slide] = [
     Slide(file: "1-chats", title: "Private chat that\nfinds a way",
           subtitle: "Encrypted on your iPhone,\nbefore it goes anywhere.",
-          accentAt: UnitPoint(x: 0.85, y: 0.42), coralAt: UnitPoint(x: 0.1, y: 0.86)),
+          violetAt: UnitPoint(x: 0.85, y: 0.42), coralAt: UnitPoint(x: 0.1, y: 0.86)),
     Slide(file: "2-direct", title: "Phone to phone.\nNo server in between.",
           subtitle: "On the same Wi-Fi, messages go\nstraight to the other phone.",
-          accentAt: UnitPoint(x: 0.15, y: 0.45), coralAt: UnitPoint(x: 0.9, y: 0.8)),
+          violetAt: UnitPoint(x: 0.15, y: 0.45), coralAt: UnitPoint(x: 0.9, y: 0.8)),
     Slide(file: "3-bluetooth", title: "No signal?\nTexts go over Bluetooth.",
           subtitle: "Sealed, so only the person\nit's for can read it.",
-          accentAt: UnitPoint(x: 0.88, y: 0.5), coralAt: UnitPoint(x: 0.12, y: 0.78)),
+          violetAt: UnitPoint(x: 0.88, y: 0.5), coralAt: UnitPoint(x: 0.12, y: 0.78)),
     Slide(file: "4-group", title: "Groups only the\nmembers can read",
           subtitle: "Up to 32 people,\nend-to-end encrypted.",
-          accentAt: UnitPoint(x: 0.12, y: 0.4), coralAt: UnitPoint(x: 0.88, y: 0.85)),
+          violetAt: UnitPoint(x: 0.12, y: 0.4), coralAt: UnitPoint(x: 0.88, y: 0.85)),
     Slide(file: "5-relay-data", title: "See what our\nserver never sees",
           subtitle: "Your messages, contacts and keys\nstay on your iPhone.",
-          accentAt: UnitPoint(x: 0.85, y: 0.45), coralAt: UnitPoint(x: 0.15, y: 0.82)),
+          violetAt: UnitPoint(x: 0.85, y: 0.45), coralAt: UnitPoint(x: 0.15, y: 0.82)),
 ]
 
 /// The screenshot in a thin black bezel, like the website's `.device`.
@@ -123,7 +123,7 @@ struct StoreShot: View {
         ZStack(alignment: .top) {
             canvasColor
 
-            glow(accent.opacity(0.30), diameter: 1300, at: slide.accentAt)
+            glow(accent.opacity(0.30), diameter: 1300, at: slide.violetAt)
             glow(coral.opacity(0.20), diameter: 1100, at: slide.coralAt)
 
             VStack(spacing: 0) {
