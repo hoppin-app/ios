@@ -410,7 +410,7 @@ struct ChatMessageBubble: View {
         showsOriginal ? message.body : (message.translatedBody ?? message.body)
     }
 
-    /// Ours in the chosen colour (the icon's violet unless changed); theirs
+    /// Ours in the chosen colour (Sky unless changed); theirs
     /// on the surface.
     private var bubbleFill: Color {
         let mine = BubbleColor.color(from: bubbleHex)
