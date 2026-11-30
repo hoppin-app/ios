@@ -29,5 +29,9 @@ lib/run_tests.sh
 - Code map and conventions: [`HopChat-1/CLAUDE.md`](HopChat-1/CLAUDE.md)
 - Protocol spec: `DESIGN_CONTRACT.md` in the `docs` repo
 - App Store text, screenshots and compliance: `app-store/` in the `docs` repo
-- Store screenshot frames: `swift scripts/make_store_shots.swift` (reads and
-  writes `../docs/app-store/screenshots`)
+- Screenshots: `scripts/capture_screenshots.sh OUT` signs in to a local dev
+  server on the simulator and saves the App Store set (`OUT/store`, light) and
+  the website's (`OUT/web-light`, `OUT/web-dark`, Aurora background)
+- Store screenshot frames: `swift scripts/make_store_shots.swift OUT/store`
+  (writes `../docs/app-store/screenshots/store`); website shots:
+  `python3 ../website/scripts/make-shots.py OUT`, then `make-glows.py`
