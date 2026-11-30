@@ -4,13 +4,13 @@
 //
 //  The website's look (website/app/globals.css), so the app and hoppin.chat
 //  read as one thing: a cool near-white page (near-black in dark mode), ink
-//  buttons and links, and the icon's violet kept rare. Every colour here is a
+//  buttons and links, and one violet accent kept rare. Every colour here is a
 //  colour set in Assets.xcassets holding the website's light and dark values.
 //
 //  The catalogue's AccentColor, which every system tint follows (list
 //  buttons, links, the text cursor), is the ink, so nothing turns violet by
 //  accident. The violet is used on purpose and only for marks: your own
-//  bubbles until you pick another colour, unread counts, the hoppin mark.
+//  bubbles until you pick another colour, unread counts, onboarding's icons.
 //  Never for text.
 //
 
@@ -27,8 +27,8 @@ nonisolated enum Palette {
     static let ink = Color("HopInk")
     /// Text and icons on ink.
     static let onInk = Color("HopOnInk")
-    /// The icon's violet, for marks only: the hoppin mark, onboarding's
-    /// icons. Lavender in dark mode. Never for text.
+    /// The violet accent, for marks only: onboarding's icons. Lavender in
+    /// dark mode. Never for text. (The logo itself is grey and never tinted.)
     static let accent = Color("HopAccent")
     /// A wash of violet behind a violet mark. Never a background.
     static let accentSoft = Color("HopAccentSoft")
