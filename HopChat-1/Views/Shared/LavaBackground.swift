@@ -98,7 +98,7 @@ struct LavaBackground: View {
                 let rect = CGRect(x: x - r, y: y - r * 1.1, width: r * 2, height: r * 2.2)
                 let color = palette[blob.paletteIndex % palette.count]
                 layer.fill(Path(ellipseIn: rect),
-                           with: .color(color.opacity(isDark ? 0.75 : 0.55)))
+                           with: .color(color.opacity(isDark ? 0.15 : 0.55))) 
             }
         }
     }
