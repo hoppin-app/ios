@@ -121,8 +121,8 @@ struct ContentView: View {
     @State private var splashDismissed = false
 
     private var needsOnboarding: Bool { !hasSeenOnboarding || !hasAcceptedTerms }
-    /// The animated launch continues until the service is up and the logo has
-    /// finished drawing. First launch goes straight to onboarding instead.
+    /// The animated launch continues until the service is up and the rabbit
+    /// has landed in the logo. First launch goes straight to onboarding instead.
     private var showsSplash: Bool { !splashDismissed && !needsOnboarding }
     private var coverForPrivacy: Bool { appLock.isEnabled && scenePhase != .active }
 
@@ -150,7 +150,7 @@ struct ContentView: View {
         }
         .onChange(of: didStartService && splashFinished) { _, ready in
             guard ready else { return }
-            withAnimation(.easeInOut(duration: 0.45)) { splashDismissed = true }
+            withAnimation(.easeOut(duration: 0.30)) { splashDismissed = true }
         }
         .task {
             guard !didStartService else { return }

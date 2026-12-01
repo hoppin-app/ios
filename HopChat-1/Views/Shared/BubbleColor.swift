@@ -4,7 +4,7 @@
 //
 //  The colour of your own chat bubbles, picked in Settings › Bubble colour.
 //  Stored as "#RRGGBB" under `hoppin.appearance.bubbleColor`; empty (or
-//  anything unreadable) means the icon's violet. The text on a bubble is
+//  anything unreadable) means the violet accent. The text on a bubble is
 //  white or ink, whichever contrasts more with the colour, so any pick stays
 //  readable. The send button follows the same colour.
 //
@@ -14,7 +14,7 @@ import SwiftUI
 
 nonisolated enum BubbleColor {
 
-    /// The icon's violet: bubbles are this until someone picks another.
+    /// The violet accent: bubbles are this until someone picks another.
     static let defaultHex = "#5A3FCF"
 
     nonisolated struct Preset: Identifiable {

@@ -255,7 +255,7 @@ nonisolated enum AppConfig {
         static let backgroundTheme    = "hoppin.appearance.backgroundTheme"
         static let backgroundCustomColors = "hoppin.appearance.customColors"
         /// Your own chat bubbles' colour as "#RRGGBB"; "" (or absent) is the
-        /// icon's violet. See `BubbleColor`.
+        /// violet accent. See `BubbleColor`.
         static let bubbleColor        = "hoppin.appearance.bubbleColor"
         static let appLockEnabled     = "hoppin.appLock.enabled"
         static let appLockTimeout     = "hoppin.appLock.timeout"
