@@ -319,18 +319,16 @@ struct TextRoomView: View {
                 .onChange(of: isTyping) { _, typing in
                     if typing { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
                 }
-                .contentMargins(.top, 90, for: .scrollContent)
-                .modifier(NoTopEdgeEffect())
-                ChatHeader(title: title,
-                           subtitle: subtitle,
-                           avatarURL: ConversationNaming.avatarURL(for: conversationID, store: store),
-                           onBack: { dismiss() },
-                           onTapTitle: {
-                               if isGroup { showGroupDetail = true }
-                               else if contact != nil { showContactDetail = true }
-                           }) {
-                    translateMenu
-                }
+                .modifier(TopBar {
+                    ChatHeader(title: title,
+                               subtitle: subtitle,
+                               avatarURL: ConversationNaming.avatarURL(for: conversationID, store: store),
+                               onBack: { dismiss() },
+                               onTapTitle: {
+                                   if isGroup { showGroupDetail = true }
+                                   else if contact != nil { showContactDetail = true }
+                               }){translateMenu}
+                })
             }
         }
     }
@@ -664,6 +662,19 @@ private struct NoTopEdgeEffect: ViewModifier {
             content.scrollEdgeEffectHidden(true, for: .top)
         } else {
             content
+        }
+    }
+}
+
+private struct TopBar<Bar: View>: ViewModifier {
+    @ViewBuilder let bar: Bar
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .safeAreaBar(edge: .top) { bar }
+                .scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            content.safeAreaInset(edge: .top) { bar }
         }
     }
 }
