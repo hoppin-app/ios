@@ -225,44 +225,6 @@ struct TextRoomView: View {
         }
     }
 
-    // MARK: Header
-
-    /*private var header: some View {
-        Button {
-            if isGroup {
-                showGroupDetail = true
-            } else if contact != nil {
-                showContactDetail = true
-            }
-        } label: {
-            HStack(spacing: 10) {
-                AvatarView(name: title,
-                           imageURL: ConversationNaming.avatarURL(for: conversationID, store: store),
-                           size: 32)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-            .background(Color.clear)
-        }
-        .buttonStyle(.plain)
-        .background(Color.clear)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text([title, subtitle].compactMap { $0 }.joined(separator: ", ")))
-        .accessibilityHint(Text(isGroup ? "Opens group details" : "Opens contact details"))
-        .accessibilityAddTraits(.isButton)
-    }*/
 
     // MARK: Translate menu
 
@@ -359,7 +321,6 @@ struct TextRoomView: View {
                 }
                 .contentMargins(.top, 90, for: .scrollContent)
                 .modifier(NoTopEdgeEffect())
-                //topEdgeBlur
                 ChatHeader(title: title,
                            subtitle: subtitle,
                            avatarURL: ConversationNaming.avatarURL(for: conversationID, store: store),
@@ -374,23 +335,6 @@ struct TextRoomView: View {
         }
     }
     
-    /// Keeps the title and buttons legible over whatever scrolls beneath them,
-    /// without drawing an edge: the blur ramps to nothing and the scrim over it
-    /// fades on the same run, so there is no line where the header stops. The
-    /// scrim is the page colour, frosted like the website's top bar.
-    private var topEdgeBlur: some View {
-        VariableBlur(maxBlurRadius: 16)
-            .frame(height: 140)
-            .overlay(
-                LinearGradient(colors: [Palette.canvas.opacity(0.85),
-                                        Palette.canvas.opacity(0.4),
-                                        Palette.canvas.opacity(0)],
-                               startPoint: .top,
-                               endPoint: .bottom)
-            )
-            .allowsHitTesting(false)
-            .ignoresSafeArea(edges: .top)
-    }
 
     private func bubble(for message: StoredMessage) -> some View {
         ChatMessageBubble(
