@@ -529,7 +529,9 @@ private struct PillLook: ViewModifier {
     func body(content: Content) -> some View {
         content
             .foregroundStyle(prominent ? Palette.onInk : Palette.ink)
-            .background(prominent ? Palette.ink : Palette.surfaceSunken, in: Capsule())
+            .background {
+                if prominent { Capsule().fill(Palette.inkFill) } else { Capsule().fill(Palette.surfaceSunken) }
+            }
             .contentShape(Capsule())
     }
 }

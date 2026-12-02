@@ -85,7 +85,7 @@ struct FloatingTabBar: View {
             .background {
                 if selectedTab == index {
                     Capsule()
-                        .fill(Palette.ink)
+                        .fill(Palette.inkFill)
                         .matchedGeometryEffect(id: "selectedTab", in: selection)
                 }
             }

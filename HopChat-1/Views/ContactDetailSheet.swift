@@ -405,7 +405,7 @@ private struct ContactDetailContent: View {
         .foregroundStyle(Palette.onInk)
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
-        .background(Palette.ink, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(Palette.inkFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
