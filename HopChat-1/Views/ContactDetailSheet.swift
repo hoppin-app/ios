@@ -57,20 +57,40 @@ extension View {
     func contactDetailBloom(contact: Contact?,
                             isPresented: Binding<Bool>,
                             namespace: Namespace.ID) -> some View {
-        modifier(ContactBloom(contact: contact, isPresented: isPresented, namespace: namespace))
+        bloomPanel(isPresented: Binding(get: { isPresented.wrappedValue && contact != nil },
+                                        set: { isPresented.wrappedValue = $0 }),
+                   namespace: namespace) { onClose, avatarNamespace in
+            if let contact {
+                ContactDetailContent(contact: contact,
+                                     style: .panel(onClose: onClose),
+                                     avatarNamespace: avatarNamespace)
+            }
+        }
+    }
+
+    /// The chat-header panel itself, shared by the contact and group cards:
+    /// the chat blurs back, the panel fades in over the app's backdrop, and
+    /// it closes from its X, its grabber, a tap outside or Escape.
+    /// `content` gets the close action and the avatar namespace (nil with
+    /// Reduce Motion, so nothing flies).
+    func bloomPanel<Panel: View>(isPresented: Binding<Bool>,
+                                 namespace: Namespace.ID,
+                                 @ViewBuilder content: @escaping (_ onClose: @escaping () -> Void,
+                                                                  _ avatarNamespace: Namespace.ID?) -> Panel) -> some View {
+        modifier(BloomPanel(isPresented: isPresented, namespace: namespace, panelContent: content))
     }
 }
 
-private struct ContactBloom: ViewModifier {
-    let contact: Contact?
+private struct BloomPanel<Panel: View>: ViewModifier {
     @Binding var isPresented: Bool
     let namespace: Namespace.ID
+    let panelContent: (_ onClose: @escaping () -> Void, _ avatarNamespace: Namespace.ID?) -> Panel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// How far the panel is being pulled down by its grabber.
     @State private var dragY: CGFloat = 0
 
-    private var open: Bool { isPresented && contact != nil }
+    private var open: Bool { isPresented }
 
     func body(content: Content) -> some View {
         content
@@ -85,9 +105,7 @@ private struct ContactBloom: ViewModifier {
                             .onTapGesture { close() }
                             .transition(.opacity)
                             .accessibilityHidden(true)
-                    }
-                    if open, let contact {
-                        panel(contact)
+                        panel
                     }
                 }
             }
@@ -99,10 +117,8 @@ private struct ContactBloom: ViewModifier {
             }
     }
 
-    private func panel(_ contact: Contact) -> some View {
-        ContactDetailContent(contact: contact,
-                             style: .panel(onClose: close),
-                             avatarNamespace: reduceMotion ? nil : namespace)
+    private var panel: some View {
+        panelContent(close, reduceMotion ? nil : namespace)
             .padding(.top, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // The app's own backdrop (lava or plain), not a flat canvas.
@@ -527,7 +543,7 @@ private struct ContactDetailContent: View {
 
 // MARK: - Styling
 
-private struct Rise: ViewModifier {
+struct Rise: ViewModifier {
     let index: Int
     let revealed: Bool
     func body(content: Content) -> some View {
@@ -541,7 +557,7 @@ private struct Rise: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     /// Cascade: each block rises, unblurs and fades in a beat after the one above.
     func rise(_ index: Int, _ revealed: Bool) -> some View {
         modifier(Rise(index: index, revealed: revealed))

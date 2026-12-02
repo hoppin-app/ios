@@ -2,7 +2,8 @@
 //  GroupDetailView.swift
 //  HopChat-1
 //
-//  Group members, admin actions (rename, add, remove) and leaving.
+//  The group card: members, admin actions (rename, add, remove) and leaving.
+//  Opens from the chat header in the same panel as the contact card.
 //
 //  Admin state comes from the stored group, which the service only updates from
 //  `groupUpdate` payloads signed by an existing admin — so the buttons below
@@ -12,13 +13,37 @@
 import SwiftUI
 import os
 
-struct GroupDetailView: View {
+// MARK: - Bloom panel (from a group chat)
+
+extension View {
+    /// Presents the group card over the chat, the same panel the contact card
+    /// uses. `namespace` must be the one given to `ChatHeader(avatarNamespace:)`.
+    func groupDetailBloom(groupID: String?,
+                          isPresented: Binding<Bool>,
+                          namespace: Namespace.ID) -> some View {
+        bloomPanel(isPresented: Binding(get: { isPresented.wrappedValue && groupID != nil },
+                                        set: { isPresented.wrappedValue = $0 }),
+                   namespace: namespace) { onClose, avatarNamespace in
+            if let groupID {
+                GroupDetailContent(groupID: groupID, onClose: onClose, avatarNamespace: avatarNamespace)
+            }
+        }
+    }
+}
+
+// MARK: - Content
+
+/// Laid out like the contact card: a big name, a Message tile, the members
+/// card, two facts, and Leave as a quiet red pill.
+private struct GroupDetailContent: View {
 
     let groupID: String
+    let onClose: () -> Void
+    var avatarNamespace: Namespace.ID? = nil
 
-    @Environment(\.dismiss) private var dismiss
     @StateObject private var store = ConversationStore.shared
     @StateObject private var kad = KademliaService.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var isRenaming = false
     @State private var newName = ""
@@ -27,9 +52,12 @@ struct GroupDetailView: View {
     @State private var showLeaveConfirmation = false
     @State private var errorMessage: String?
     @State private var isWorking = false
+    @State private var revealed = false
 
     private var group: ChatGroup? { store.group(id: groupID) }
     private var isAdmin: Bool { group?.admins.contains(kad.myPhone) ?? false }
+    private var conversationID: String { ConversationStore.conversationID(group: groupID) }
+    private var translateLanguage: String? { store.translateLanguage(for: conversationID) }
 
     var body: some View {
         Group {
@@ -41,91 +69,36 @@ struct GroupDetailView: View {
                                        description: Text("This group is no longer on this device."))
             }
         }
-        .appBackground()
-        .navigationTitle(Text("Group info"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Done") { dismiss() }
+        .onAppear {
+            guard !revealed else { return }
+            if reduceMotion {
+                revealed = true
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { revealed = true }
             }
         }
     }
 
-    @ViewBuilder
     private func content(_ group: ChatGroup) -> some View {
-        List {
-            Section {
-                VStack(spacing: 10) {
-                    AvatarView(name: group.name, imageURL: nil, size: 84)
-                    Text(group.name)
-                        .font(.title3.weight(.semibold))
-                        .multilineTextAlignment(.center)
-                    Text("\(group.members.count) members")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .listRowBackground(Color.clear)
-                .accessibilityElement(children: .combine)
-            }
-
-            if let errorMessage {
-                Section {
-                    Label {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                    }
-                    .foregroundStyle(.red)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                hero(group).rise(0, revealed)
+                if let errorMessage { errorBox(errorMessage) }
+                actions(group).rise(1, revealed)
+                membersCard(group).rise(2, revealed)
+                facts(group).rise(3, revealed)
+                if group.isActive {
+                    leavePill.rise(4, revealed)
                 }
             }
-
-            if isAdmin, group.isActive {
-                Section {
-                    Button {
-                        newName = group.name
-                        isRenaming = true
-                    } label: {
-                        Label("Rename group", systemImage: "pencil")
-                            .frame(minHeight: 44)
-                    }
-                    Button {
-                        showAddMembers = true
-                    } label: {
-                        Label("Add members", systemImage: "person.badge.plus")
-                            .frame(minHeight: 44)
-                    }
-                    .disabled(group.members.count >= AppConfig.maxGroupMembers)
-                }
-            }
-
-            Section {
-                ForEach(group.members, id: \.self) { phone in
-                    memberRow(phone: phone, group: group)
-                }
-            } header: {
-                Text("Members")
-            } footer: {
-                if group.members.count >= AppConfig.maxGroupMembers {
-                    Text("This group is at the \(AppConfig.maxGroupMembers) member limit.")
-                }
-            }
-
-            if group.isActive {
-                Section {
-                    Button(role: .destructive) {
-                        showLeaveConfirmation = true
-                    } label: {
-                        Label("Leave group", systemImage: "rectangle.portrait.and.arrow.right")
-                            .foregroundStyle(.red)
-                            .frame(minHeight: 44)
-                    }
-                    .tint(.red)
-                }
-            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 40)
+        }
+        .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            geo.contentOffset.y + geo.contentInsets.top
+        } action: { _, pulled in
+            if pulled < -90 { onClose() }
         }
         .disabled(isWorking)
         .alert("Rename group", isPresented: $isRenaming) {
@@ -144,11 +117,13 @@ struct GroupDetailView: View {
         } message: {
             Text("They'll stop receiving new messages in this group.")
         }
-        .alert("Leave group?", isPresented: $showLeaveConfirmation) {
-            Button("Leave", role: .destructive) {
+        .confirmationDialog("Leave \(group.name)?",
+                            isPresented: $showLeaveConfirmation,
+                            titleVisibility: .visible) {
+            Button("Leave Group", role: .destructive) {
                 Task {
                     await kad.leaveGroup(groupID)
-                    dismiss()
+                    onClose()
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -162,13 +137,209 @@ struct GroupDetailView: View {
         }
     }
 
-    // MARK: Member row
+    // MARK: Hero
+
+    private func hero(_ group: ChatGroup) -> some View {
+        let words = group.name.split(separator: " ", maxSplits: 1).map(String.init)
+        let first = words.first ?? group.name
+        let rest = words.count > 1 ? words[1] : ""
+        return HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(first)
+                    .font(.system(size: 40, weight: .bold))
+                    .tracking(-1)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                if !rest.isEmpty {
+                    Text(rest)
+                        .font(.system(size: 40, weight: .bold))
+                        .tracking(-1)
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                }
+                Text("\(group.members.count) members")
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.muted)
+                    .padding(.top, 6)
+                if !group.isActive {
+                    Label("You left this group", systemImage: "rectangle.portrait.and.arrow.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Palette.muted)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Palette.surfaceSunken, in: Capsule())
+                        .padding(.top, 8)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            heroAvatar(group)
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder private func heroAvatar(_ group: ChatGroup) -> some View {
+        let face = Circle().fill(Palette.canvas)
+            .overlay(Circle().fill(Palette.ink.opacity(0.08)))
+            .overlay(Text(AvatarView.initials(for: group.name))
+                .font(.system(size: 30, weight: .semibold, design: .rounded))
+                .foregroundStyle(Palette.muted))
+            .frame(width: 84, height: 84)
+            .shadow(color: Palette.shadow, radius: 12, y: 6)
+            .accessibilityHidden(true)
+        if let avatarNamespace {
+            face.matchedGeometryEffect(id: ChatHeaderIDs.avatar, in: avatarNamespace)
+        } else {
+            face
+        }
+    }
+
+    private func errorBox(_ message: String) -> some View {
+        Label {
+            Text(message)
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+        }
+        .foregroundStyle(.red)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    // MARK: Actions
+
+    private func actions(_ group: ChatGroup) -> some View {
+        HStack(spacing: 12) {
+            // Already in the chat: Message just goes back to it.
+            Button(action: onClose) {
+                VStack(alignment: .leading) {
+                    Image(systemName: "bubble.left.and.bubble.right.fill").font(.title2)
+                    Spacer()
+                    Text("Message").font(.headline)
+                }
+                .foregroundStyle(Palette.onInk)
+                .padding(16)
+                .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
+                .background(Palette.inkFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            VStack(spacing: 12) {
+                translateTile
+                if isAdmin, group.isActive {
+                    Button {
+                        newName = group.name
+                        isRenaming = true
+                    } label: {
+                        smallTile(String(localized: "Rename"), symbol: "pencil")
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    smallTile(String(localized: "\(group.admins.count) admins"), symbol: "person.badge.shield.checkmark")
+                        .accessibilityElement(children: .combine)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var translateTile: some View {
+        Menu {
+            Picker(selection: Binding(
+                get: { translateLanguage },
+                set: { language in
+                    Task { await kad.setAutoTranslate(language, for: conversationID) }
+                }
+            )) {
+                Label("Off", systemImage: "nosign").tag(String?.none)
+                ForEach(TranslateLanguage.all) { language in
+                    Text("\(language.flag) \(language.name)").tag(Optional(language.code))
+                }
+            } label: {
+                Text("Auto-translate")
+            }
+            .pickerStyle(.inline)
+        } label: {
+            smallTile(translateLanguage.map { TranslateLanguage.name(for: $0) } ?? String(localized: "Translate"),
+                      symbol: translateLanguage == nil ? "translate" : "checkmark.circle.fill")
+        }
+        .accessibilityLabel(Text("Auto-translate"))
+        .accessibilityValue(Text(translateLanguage.map { TranslateLanguage.name(for: $0) }
+                                 ?? String(localized: "Off")))
+    }
+
+    private func smallTile(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+            Text(title).font(.subheadline.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(Palette.ink)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, minHeight: 49)
+        .hopCard(18)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    // MARK: Members
+
+    private func membersCard(_ group: ChatGroup) -> some View {
+        let atLimit = group.members.count >= AppConfig.maxGroupMembers
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Image(systemName: "person.2").accessibilityHidden(true)
+                Text("Members").font(.headline)
+                Spacer()
+                Text("\(group.members.count) of \(AppConfig.maxGroupMembers)")
+                    .font(.caption.weight(.medium).monospacedDigit())
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Palette.surfaceSunken, in: Capsule())
+            }
+            .padding(.bottom, 6)
+
+            ForEach(group.members, id: \.self) { phone in
+                memberRow(phone: phone, group: group)
+                if phone != group.members.last {
+                    Divider().overlay(Palette.hairline).padding(.leading, 52)
+                }
+            }
+
+            if isAdmin, group.isActive {
+                Button { showAddMembers = true } label: {
+                    Label("Add Members", systemImage: "person.badge.plus")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Palette.onInk)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Palette.inkFill, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(atLimit)
+                .opacity(atLimit ? 0.4 : 1)
+                .padding(.top, 10)
+                if atLimit {
+                    Text("This group is at the \(AppConfig.maxGroupMembers) member limit.")
+                        .font(.caption)
+                        .foregroundStyle(Palette.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 4)
+                }
+            }
+        }
+        .padding(16)
+        .hopCard(24)
+    }
 
     @ViewBuilder
     private func memberRow(phone: String, group: ChatGroup) -> some View {
         let isMe = phone == kad.myPhone
         let name = isMe ? String(localized: "You") : ConversationNaming.name(for: phone, store: store)
         let memberIsAdmin = group.admins.contains(phone)
+        let canRemove = isAdmin && !isMe && group.isActive
 
         HStack(spacing: 12) {
             AvatarView(name: name,
@@ -176,35 +347,87 @@ struct GroupDetailView: View {
                        size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
-                    .font(.body)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
                 if name != phone {
                     Text(phone)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Palette.muted)
                 }
             }
-            Spacer()
+            Spacer(minLength: 0)
             if memberIsAdmin {
                 Text("Admin")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.muted)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color(.tertiarySystemFill), in: Capsule())
+                    .background(Palette.surfaceSunken, in: Capsule())
+            }
+            if canRemove {
+                Menu {
+                    Button(role: .destructive) {
+                        memberToRemove = phone
+                    } label: {
+                        Label("Remove from Group", systemImage: "person.badge.minus")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                        .frame(width: 32, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityHidden(true)
             }
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: 52)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(memberIsAdmin ? String(localized: "\(name), admin") : name))
-        .swipeActions(edge: .trailing) {
-            if isAdmin, !isMe, group.isActive {
-                Button(role: .destructive) {
-                    memberToRemove = phone
-                } label: {
-                    Label("Remove", systemImage: "person.badge.minus")
-                }
+        .accessibilityActions {
+            if canRemove {
+                Button("Remove from Group") { memberToRemove = phone }
             }
         }
+    }
+
+    // MARK: Facts
+
+    private func facts(_ group: ChatGroup) -> some View {
+        HStack(spacing: 12) {
+            fact(symbol: "lock.fill",
+                 title: String(localized: "Encryption"),
+                 value: String(localized: "End-to-end"))
+            fact(symbol: "calendar",
+                 title: String(localized: "Created"),
+                 value: group.createdAt.formatted(.dateTime.month(.abbreviated).year()))
+        }
+    }
+
+    private func fact(symbol: String, title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: symbol).foregroundStyle(Palette.ink).accessibilityHidden(true)
+            Text(title).font(.caption).foregroundStyle(Palette.muted)
+            Text(value).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hopCard(20)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Leave
+
+    private var leavePill: some View {
+        Button { showLeaveConfirmation = true } label: {
+            Label("Leave Group", systemImage: "rectangle.portrait.and.arrow.right")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.red.opacity(0.08), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 6)
     }
 
     // MARK: Actions

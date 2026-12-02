@@ -191,11 +191,9 @@ struct TextRoomView: View {
             FullScreenImageViewer(url: url)
                 .navigationTransition(.zoom(sourceID: url, in: photoZoom))
         }
-        .sheet(isPresented: $showGroupDetail) {
-            if let group {
-                NavigationStack { GroupDetailView(groupID: group.id) }
-            }
-        }
+        .groupDetailBloom(groupID: group?.id,
+                          isPresented: $showGroupDetail,
+                          namespace: contactAvatar)
         .alert("Delete for everyone?",
                isPresented: Binding(get: { pendingDeleteForEveryone != nil },
                                     set: { if !$0 { pendingDeleteForEveryone = nil } })) {
@@ -328,13 +326,14 @@ struct TextRoomView: View {
                                avatarURL: ConversationNaming.avatarURL(for: conversationID, store: store),
                                onBack: { dismiss() },
                                onTapTitle: {
-                                   if isGroup { showGroupDetail = true }
-                                   else if contact != nil {
+                                   if isGroup {
+                                       withAnimation(.contactBloom) { showGroupDetail = true }
+                                   } else if contact != nil {
                                        withAnimation(.contactBloom) { showContactDetail = true }
                                    }
                                },
-                               avatarNamespace: isGroup ? nil : contactAvatar,
-                               hidesAvatar: showContactDetail){translateMenu}
+                               avatarNamespace: contactAvatar,
+                               hidesAvatar: showContactDetail || showGroupDetail){translateMenu}
                 })
             }
         }
@@ -555,7 +554,7 @@ struct TextRoomView: View {
                 phone: ConversationNaming.name(for: phone, store: store),
                 onVerify: {
                     if isGroup {
-                        showGroupDetail = true
+                        withAnimation(.contactBloom) { showGroupDetail = true }
                     } else {
                         withAnimation(.contactBloom) { showContactDetail = true }
                     }
