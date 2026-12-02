@@ -290,7 +290,7 @@ nonisolated enum AppConfig {
             Keys.animatedBackground: true,
             Keys.appLockEnabled: false,
             Keys.appLockTimeout: 0,
-            Keys.typingSuggestions: true,
+            Keys.typingSuggestions: false,
             Keys.meshEnabled: true,
             Keys.directInternet: true,
         ])
