@@ -105,7 +105,11 @@ private struct ContactBloom: ViewModifier {
                              avatarNamespace: reduceMotion ? nil : namespace)
             .padding(.top, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 44, style: .continuous))
+            // The app's own backdrop (lava or plain), not a flat canvas.
+            .background {
+                AppBackground()
+                    .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
+            }
             .overlay(alignment: .top) { grabber }
             .overlay(alignment: .topTrailing) { closeButton }
             .padding(.horizontal, 8)
@@ -187,9 +191,6 @@ private struct ContactDetailContent: View {
     @State private var confirmDelete = false
     @State private var confirmBlock = false
     @State private var showReport = false
-    @State private var showSafetyNumber = false
-    @State private var showKeyChange = false
-    @State private var safetyDigits: [String]?
     /// Drives the cascade: tiles rise in one after another once this flips.
     @State private var revealed = false
     /// Tapping the photo opens it full screen, zooming out of the avatar.
@@ -222,7 +223,7 @@ private struct ContactDetailContent: View {
             VStack(alignment: .leading, spacing: 12) {
                 hero.rise(0, revealed)
                 actions.rise(1, revealed)
-                trustCard.rise(2, revealed)
+                ContactTrustCard(contact: live).rise(2, revealed)
                 facts.rise(3, revealed)
                 dangerZone.rise(4, revealed)
             }
@@ -244,7 +245,6 @@ private struct ContactDetailContent: View {
                 revealed = true
             }
         }
-        .task(id: trust.pinnedSigningKey(for: live.phone)) { await computeSafetyNumber() }
         .fullScreenCover(isPresented: $showPhoto) {
             if let avatarURL {
                 ZoomableImageViewer(url: avatarURL, title: live.displayName)
@@ -252,12 +252,6 @@ private struct ContactDetailContent: View {
             }
         }
         .sheet(isPresented: $showReport) { ReportView(contact: live) }
-        .sheet(isPresented: $showSafetyNumber) {
-            pushedSheet { SafetyNumberView(contact: live) }
-        }
-        .sheet(isPresented: $showKeyChange) {
-            pushedSheet { ContactKeyChangeView(contact: live) }
-        }
         .alert("Edit Name", isPresented: $showEditName) {
             TextField("Display name", text: $editedName)
             Button("Save") {
@@ -463,100 +457,6 @@ private struct ContactDetailContent: View {
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    // MARK: Trust
-
-    private var trustTint: Color {
-        switch trustState {
-        case .verified:   Palette.accent
-        case .unverified: Palette.muted
-        case .keyChanged: Palette.warn
-        }
-    }
-
-    private var trustTitle: String {
-        switch trustState {
-        case .verified:   String(localized: "Encryption verified")
-        case .unverified: String(localized: "Not verified yet")
-        case .keyChanged: String(localized: "Security code changed")
-        }
-    }
-
-    private var trustButtonTitle: String {
-        switch trustState {
-        case .verified:   String(localized: "View safety number")
-        case .unverified: String(localized: "Verify safety number")
-        case .keyChanged: String(localized: "Review change")
-        }
-    }
-
-    private var trustCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Image(systemName: trustState.symbol).foregroundStyle(trustTint)
-                Text(trustTitle).font(.headline)
-                Spacer()
-                Image(systemName: encryptionReady ? "lock.fill" : "lock.open")
-                    .font(.caption)
-                    .foregroundStyle(Palette.muted)
-                    .accessibilityLabel(Text(encryptionReady ? "End-to-end encrypted" : "Waiting for their key"))
-            }
-
-            safetyGrid
-
-            Button {
-                if trustState == .keyChanged { showKeyChange = true } else { showSafetyNumber = true }
-            } label: {
-                Text(trustButtonTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .modifier(TrustButtonStyle(prominent: trustState != .verified))
-        }
-        .padding(16)
-        .hopCard(24)
-        .overlay {
-            if trustState == .keyChanged {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(Palette.warn.opacity(0.5), lineWidth: 1)
-            }
-        }
-    }
-
-    private var safetyGrid: some View {
-        Group {
-            if let safetyDigits, trustState != .keyChanged {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 6) {
-                    ForEach(Array(safetyDigits.prefix(6).enumerated()), id: \.offset) { _, group in
-                        Text(group)
-                            .font(.system(.callout, design: .monospaced, weight: .medium))
-                            .foregroundStyle(trustState == .verified ? Palette.ink : Palette.muted)
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("Safety number preview"))
-            } else {
-                Text(safetyPlaceholder)
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
-            }
-        }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity)
-        .background(Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    private var safetyPlaceholder: String {
-        if trustState == .keyChanged {
-            return String(localized: "Their security code changed — maybe a new phone. Check it before sending anything sensitive.")
-        }
-        return encryptionReady
-            ? String(localized: "Working out your safety number…")
-            : String(localized: "Waiting for their key.")
-    }
-
     // MARK: Facts
 
     private var facts: some View {
@@ -617,60 +517,15 @@ private struct ContactDetailContent: View {
 
     // MARK: Helpers
 
-    /// Detail screens that used to be pushed, shown as their own sheet so the
-    /// panel stays a plain view (the avatar can't fly into a navigation stack).
-    private func pushedSheet<V: View>(@ViewBuilder _ view: () -> V) -> some View {
-        NavigationStack {
-            view()
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") {
-                            showSafetyNumber = false
-                            showKeyChange = false
-                        }
-                    }
-                }
-        }
-    }
-
     private func leave() {
         switch style {
         case .panel(let onClose): onClose()
         case .sheet: dismiss()
         }
     }
-
-    private func computeSafetyNumber() async {
-        let myPhone = kad.myPhone
-        let myKey = CryptoManager.shared.signingPublicKeyBase64
-        guard !myPhone.isEmpty, !myKey.isEmpty,
-              let theirKey = trust.pinnedSigningKey(for: live.phone) else { return }
-        let theirPhone = live.phone
-        // ~10 400 SHA-512 rounds — never on the main thread.
-        let digits = await Task.detached(priority: .userInitiated) {
-            TrustStore.safetyNumber(myPhone: myPhone, myKey: myKey,
-                                    theirPhone: theirPhone, theirKey: theirKey)
-        }.value
-        safetyDigits = TrustStore.formattedSafetyNumber(digits)
-            .split(separator: " ").map(String.init)
-    }
 }
 
 // MARK: - Styling
-
-private struct TrustButtonStyle: ViewModifier {
-    let prominent: Bool
-    func body(content: Content) -> some View {
-        if prominent {
-            content.buttonStyle(.ink)
-        } else {
-            content
-                .buttonStyle(.plain)
-                .foregroundStyle(Palette.ink)
-                .background(Palette.surfaceSunken, in: Capsule())
-        }
-    }
-}
 
 private struct Rise: ViewModifier {
     let index: Int
@@ -691,12 +546,18 @@ private extension View {
     func rise(_ index: Int, _ revealed: Bool) -> some View {
         modifier(Rise(index: index, revealed: revealed))
     }
+}
 
+extension View {
     /// The website's card: solid surface, one-point hairline, violet-tinted shadow.
     func hopCard(_ radius: CGFloat) -> some View {
-        background(Palette.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .stroke(Palette.hairline, lineWidth: 1))
-            .shadow(color: Palette.shadow, radius: 14, y: 6)
+        // Shadow on the shape only, so the text inside stays crisp.
+        background {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(Palette.surface)
+                .shadow(color: Palette.shadow, radius: 14, y: 6)
+        }
+        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .stroke(Palette.hairline, lineWidth: 1))
     }
 }
