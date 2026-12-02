@@ -67,7 +67,9 @@ struct TextRoomView: View {
     @State private var showingOriginal: Set<String> = []
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
+    
+    @Environment(\.dismiss) private var dismiss
+    
     private static let replyThreshold: CGFloat = 56
     private static let replyMaxOffset: CGFloat = 80
     private static let timeRevealWidth: CGFloat = 72
@@ -170,11 +172,12 @@ struct TextRoomView: View {
         // The bar's own material paints a flat band with a hard bottom edge
         // across the background gradient. `topEdgeBlur` does the job instead,
         // and fades out rather than stopping.
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .principal) { header }
-            ToolbarItem(placement: .topBarTrailing) { translateMenu }
-        }
+        //.toolbarBackground(.hidden, for: .navigationBar)
+        //.toolbar {
+        //    ToolbarItem(placement: .principal) { header }
+        //    ToolbarItem(placement: .topBarTrailing) { translateMenu }
+        //}
+        .toolbar(.hidden, for:.navigationBar)
         .sheet(item: $fullScreenImage) { url in
             FullScreenImageViewer(url: url)
         }
@@ -224,7 +227,7 @@ struct TextRoomView: View {
 
     // MARK: Header
 
-    private var header: some View {
+    /*private var header: some View {
         Button {
             if isGroup {
                 showGroupDetail = true
@@ -259,7 +262,7 @@ struct TextRoomView: View {
         .accessibilityLabel(Text([title, subtitle].compactMap { $0 }.joined(separator: ", ")))
         .accessibilityHint(Text(isGroup ? "Opens group details" : "Opens contact details"))
         .accessibilityAddTraits(.isButton)
-    }
+    }*/
 
     // MARK: Translate menu
 
@@ -354,8 +357,19 @@ struct TextRoomView: View {
                 .onChange(of: isTyping) { _, typing in
                     if typing { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
                 }
-
-                topEdgeBlur
+                .contentMargins(.top, 90, for: .scrollContent)
+                .modifier(NoTopEdgeEffect())
+                //topEdgeBlur
+                ChatHeader(title: title,
+                           subtitle: subtitle,
+                           avatarURL: ConversationNaming.avatarURL(for: conversationID, store: store),
+                           onBack: { dismiss() },
+                           onTapTitle: {
+                               if isGroup { showGroupDetail = true }
+                               else if contact != nil { showContactDetail = true }
+                           }) {
+                    translateMenu
+                }
             }
         }
     }

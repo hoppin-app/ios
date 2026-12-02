@@ -33,7 +33,8 @@ struct AvatarView: View {
             // Quiet, like the rest of the page: grey initials on a light wash
             // of the ink.
             Circle()
-                .fill(Palette.ink.opacity(0.08))
+                .fill(Palette.canvas)
+                .overlay(Circle().fill(Palette.ink.opacity(0.08)))
 
             if let imageURL {
                 CachedFileImage(url: imageURL, maxPixel: size * 3)

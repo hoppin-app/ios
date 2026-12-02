@@ -47,6 +47,10 @@ struct HorizontalPanGesture: UIGestureRecognizerRepresentable {
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
             let velocity = pan.velocity(in: pan.view)
+            
+            let startX = pan.location(in: nil).x - pan.translation(in: nil).x
+            if velocity.x > 0, startX < 30 {return false}
+            
             return abs(velocity.x) > abs(velocity.y) * 1.5
         }
     }
