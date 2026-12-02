@@ -1,0 +1,214 @@
+//
+//  ZoomableImageViewer.swift
+//  HopChat-1
+//
+//  A full-screen photo you can pinch, double-tap and pan, the way Photos does
+//  it. Zooming is a real UIScrollView underneath (SwiftUI's gestures can't
+//  match its bounce and momentum). When the photo isn't zoomed, dragging it
+//  down closes the viewer and the black fades as it goes.
+//
+
+import SwiftUI
+import UIKit
+
+struct ZoomableImageViewer<Accessory: View>: View {
+
+    let url: URL
+    var title: String? = nil
+    /// A button for the top-right corner, like Save to Photos.
+    @ViewBuilder var accessory: Accessory
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+    /// How far the photo has been pulled down (points), to fade the black.
+    @State private var pull: CGFloat = 0
+    @State private var isZoomed = false
+
+    var body: some View {
+        ZStack {
+            Color.black
+                .opacity(1 - min(abs(pull) / 400, 0.8))
+                .ignoresSafeArea()
+
+            if let image {
+                ZoomableImage(image: image,
+                              onZoomChange: { isZoomed = $0 },
+                              onPull: { pull = $0 },
+                              onDismiss: { dismiss() })
+                    .ignoresSafeArea()
+                    .accessibilityLabel(Text(title.map { "Photo of \($0)" } ?? "Photo"))
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .overlay(alignment: .top) { topBar }
+        .presentationBackground(.clear)
+        .statusBarHidden(isZoomed)
+        .task { image = await LocalImageCache.shared.image(at: url, maxPixel: 2400) }
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(.ultraThinMaterial.opacity(0.6), in: Circle())
+            }
+            .accessibilityLabel(Text("Close"))
+            Spacer()
+            if let title {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            Spacer()
+            accessory
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(.ultraThinMaterial.opacity(0.6), in: Circle())
+                .opacity(Accessory.self == EmptyView.self ? 0 : 1)
+        }
+        .padding(.horizontal, 16)
+        // Get out of the way while zooming or pulling.
+        .opacity(isZoomed || abs(pull) > 10 ? 0 : 1)
+        .animation(.easeOut(duration: 0.2), value: isZoomed)
+    }
+}
+
+extension ZoomableImageViewer where Accessory == EmptyView {
+    init(url: URL, title: String? = nil) {
+        self.init(url: url, title: title) { EmptyView() }
+    }
+}
+
+// MARK: - UIScrollView-backed zoom
+
+private struct ZoomableImage: UIViewRepresentable {
+    let image: UIImage
+    let onZoomChange: (Bool) -> Void
+    let onPull: (CGFloat) -> Void
+    let onDismiss: () -> Void
+
+    func makeUIView(context: Context) -> ZoomScrollView {
+        let view = ZoomScrollView(image: image)
+        view.onZoomChange = onZoomChange
+        view.onPull = onPull
+        view.onDismiss = onDismiss
+        return view
+    }
+
+    func updateUIView(_ view: ZoomScrollView, context: Context) {
+        view.onZoomChange = onZoomChange
+        view.onPull = onPull
+        view.onDismiss = onDismiss
+    }
+}
+
+private final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
+
+    var onZoomChange: ((Bool) -> Void)?
+    var onPull: ((CGFloat) -> Void)?
+    var onDismiss: (() -> Void)?
+
+    private let imageView = UIImageView()
+    private var lastSize: CGSize = .zero
+    private var wasZoomed = false
+
+    init(image: UIImage) {
+        super.init(frame: .zero)
+        delegate = self
+        minimumZoomScale = 1
+        maximumZoomScale = 5
+        bouncesZoom = true
+        alwaysBounceVertical = true
+        showsVerticalScrollIndicator = false
+        showsHorizontalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        decelerationRate = .fast
+        backgroundColor = .clear
+
+        imageView.image = image
+        imageView.contentMode = .scaleAspectFit
+        imageView.isAccessibilityElement = false
+        addSubview(imageView)
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        addGestureRecognizer(doubleTap)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.size != lastSize {
+            lastSize = bounds.size
+            fitImage()
+        }
+    }
+
+    /// Fit the photo to the screen at zoom 1 and centre it.
+    private func fitImage() {
+        guard let image = imageView.image, bounds.width > 0, bounds.height > 0,
+              image.size.width > 0, image.size.height > 0 else { return }
+        let scale = min(bounds.width / image.size.width, bounds.height / image.size.height)
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        zoomScale = 1
+        imageView.frame = CGRect(origin: .zero, size: size)
+        contentSize = size
+        centerImage()
+    }
+
+    /// Keep the photo centred when it's smaller than the screen.
+    private func centerImage() {
+        let x = max((bounds.width - contentSize.width) / 2, 0)
+        let y = max((bounds.height - contentSize.height) / 2, 0)
+        contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+    }
+
+    private var isZoomed: Bool { zoomScale > minimumZoomScale + 0.01 }
+
+    @objc private func handleDoubleTap(_ tap: UITapGestureRecognizer) {
+        if isZoomed {
+            setZoomScale(minimumZoomScale, animated: true)
+        } else {
+            let point = tap.location(in: imageView)
+            let target: CGFloat = 2.5
+            let size = CGSize(width: bounds.width / target, height: bounds.height / target)
+            zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
+                            width: size.width, height: size.height),
+                 animated: true)
+        }
+    }
+
+    // MARK: UIScrollViewDelegate
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        centerImage()
+        if isZoomed != wasZoomed {
+            wasZoomed = isZoomed
+            onZoomChange?(isZoomed)
+        }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !isZoomed else { onPull?(0); return }
+        onPull?(contentOffset.y + contentInset.top)
+    }
+
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView,
+                                   withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard !isZoomed else { return }
+        let pulled = contentOffset.y + contentInset.top
+        // Flick or pull far enough, either way, and it closes.
+        if abs(pulled) > 110 || abs(velocity.y) > 1.6 {
+            onDismiss?()
+        }
+    }
+}

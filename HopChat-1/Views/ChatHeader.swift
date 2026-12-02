@@ -14,6 +14,10 @@ struct ChatHeader<Trailing: View>: View {
     let avatarURL: URL?
     let onBack: () -> Void
     let onTapTitle: () -> Void
+    /// Shared with the contact panel so the avatar can fly into it.
+    var avatarNamespace: Namespace.ID? = nil
+    /// True while the contact panel shows the avatar instead.
+    var hidesAvatar: Bool = false
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
@@ -37,7 +41,7 @@ struct ChatHeader<Trailing: View>: View {
             // Centre: avatar + name pill
             Button(action: onTapTitle) {
                 VStack(spacing: -10) {
-                    AvatarView(name: title, imageURL: avatarURL, size: 74)
+                    avatar
                     HStack(spacing: 4) {
                         Text(title).font(.subheadline.weight(.semibold))
                         Image(systemName: "chevron.right")
@@ -54,8 +58,24 @@ struct ChatHeader<Trailing: View>: View {
             .accessibilityLabel(Text([title, subtitle].compactMap { $0 }.joined(separator: ", ")))
         }
         .foregroundStyle(.primary)
-        
+
     }
+
+    @ViewBuilder private var avatar: some View {
+        if hidesAvatar {
+            Color.clear.frame(width: 74, height: 74)
+        } else if let avatarNamespace {
+            AvatarView(name: title, imageURL: avatarURL, size: 74)
+                .matchedGeometryEffect(id: ChatHeaderIDs.avatar, in: avatarNamespace)
+        } else {
+            AvatarView(name: title, imageURL: avatarURL, size: 74)
+        }
+    }
+}
+
+/// Identifiers shared between the chat header and the contact panel.
+enum ChatHeaderIDs {
+    static let avatar = "chat-header-avatar"
 }
 
 // Liquid Glass on iOS 26, material before that.

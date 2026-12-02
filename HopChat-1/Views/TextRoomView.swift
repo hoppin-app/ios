@@ -54,6 +54,10 @@ struct TextRoomView: View {
     @State private var fullScreenImage: URL?
     @State private var showGroupDetail = false
     @State private var showContactDetail = false
+    /// Lets the header avatar fly into the contact panel.
+    @Namespace private var contactAvatar
+    /// Lets a photo zoom out of its bubble into the full-screen viewer.
+    @Namespace private var photoZoom
     @State private var pendingDeleteForEveryone: StoredMessage?
 
     // Swipe right on a bubble → reply; swipe left anywhere → reveal every time.
@@ -178,19 +182,18 @@ struct TextRoomView: View {
         //    ToolbarItem(placement: .topBarTrailing) { translateMenu }
         //}
         .toolbar(.hidden, for:.navigationBar)
-        .sheet(item: $fullScreenImage) { url in
+        // Tapping the header opens the contact panel over the chat; the
+        // header avatar flies into it (see ContactDetailSheet.swift).
+        .contactDetailBloom(contact: contact,
+                            isPresented: $showContactDetail,
+                            namespace: contactAvatar)
+        .fullScreenCover(item: $fullScreenImage) { url in
             FullScreenImageViewer(url: url)
+                .navigationTransition(.zoom(sourceID: url, in: photoZoom))
         }
         .sheet(isPresented: $showGroupDetail) {
             if let group {
                 NavigationStack { GroupDetailView(groupID: group.id) }
-            }
-        }
-        // TODO(people agent): `ContactDetailSheet` lives in Views/PeopleView.swift.
-        // If that type is renamed, update this call site.
-        .sheet(isPresented: $showContactDetail) {
-            if let contact {
-                ContactDetailSheet(contact: contact)
             }
         }
         .alert("Delete for everyone?",
@@ -326,8 +329,12 @@ struct TextRoomView: View {
                                onBack: { dismiss() },
                                onTapTitle: {
                                    if isGroup { showGroupDetail = true }
-                                   else if contact != nil { showContactDetail = true }
-                               }){translateMenu}
+                                   else if contact != nil {
+                                       withAnimation(.contactBloom) { showContactDetail = true }
+                                   }
+                               },
+                               avatarNamespace: isGroup ? nil : contactAvatar,
+                               hidesAvatar: showContactDetail){translateMenu}
                 })
             }
         }
@@ -346,6 +353,7 @@ struct TextRoomView: View {
             showsOriginal: showingOriginal.contains(message.id),
             isOffline: kad.connectionState != .online,
             onTapImage: { fullScreenImage = $0 },
+            imageTransition: photoZoom,
             onRetry: { retry(message) },
             onTapReply: { scrollTarget = $0 }
         )
@@ -549,7 +557,7 @@ struct TextRoomView: View {
                     if isGroup {
                         showGroupDetail = true
                     } else {
-                        showContactDetail = true
+                        withAnimation(.contactBloom) { showContactDetail = true }
                     }
                 },
                 onAccept: {
