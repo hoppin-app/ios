@@ -2,103 +2,112 @@
 //  HopSplashTimelineTests.swift
 //  HopChat-1Tests
 //
-//  The loading animation as a pure function of time: it must start on the
-//  plain launch screen, end exactly on the logo, and hit the approved poses
-//  in between (docs/design/logo/out/splash/rig.json).
+//  The loading animation as a pure function of time
+//  (docs/design/logo/make_splash.py draws its frames): it must open on the
+//  empty page, keep the bubble hidden until the rabbit is caught, and end on
+//  the logo exactly.
 //
 
 import Testing
 import Foundation
+import SwiftUI
+import UIKit
 @testable import HopChat_1
 
 @Suite("Splash timeline")
 struct HopSplashTimelineTests {
 
-    @Test("frame 0 is the plain launch screen: no shadow, no dots, rabbit outside the bubble")
-    func firstFrameIsEmpty() {
-        let p = HopSplashTimeline.pose(at: 0)
-        #expect(p.shadow == 0)
-        #expect(p.dotOpacity.allSatisfy { $0 == 0 })
-        // The rabbit's nose after the leap offset stays left of the bubble's wall.
-        #expect(HopLogoRig.rabbitRight + p.leapX < HopLogoRig.bubbleLeft)
-        // Still hidden just before it reaches the wall, as the last trail dot pops.
-        let before = HopSplashTimeline.pose(at: 480)
-        #expect(HopLogoRig.rabbitRight + before.leapX < HopLogoRig.bubbleLeft + 0.03)
+    private func frame(_ ms: Double, reduceMotion: Bool = false) -> HopSplashFrame {
+        HopSplashTimeline.frame(at: ms, reduceMotion: reduceMotion)
     }
 
-    @Test("at rest it is exactly the logo", arguments: [1400.0, 1450.0, 1880.0])
-    func restIsTheLogo(ms: Double) {
-        #expect(HopSplashTimeline.pose(at: ms) == .rest)
+    @Test("it opens on the empty page: no rabbit yet, no bubble")
+    func opensEmpty() {
+        let f = frame(0)
+        #expect(f.rabbitOpacity == 0)
+        #expect(f.glowOpacity == 0)
     }
 
-    @Test("every hinge track ends on 0", arguments: [
-        HopSplashTimeline.Tracks.backLeg, HopSplashTimeline.Tracks.frontLeg, HopSplashTimeline.Tracks.bend,
-        HopSplashTimeline.Tracks.frontEar, HopSplashTimeline.Tracks.backEar,
-    ].map { $0.map(\.1) })
-    func tracksEndAtRest(values: [Double]) {
-        #expect(values.last == 0)
+    @Test("the bubble stays hidden until the rabbit is caught", arguments: Array(stride(from: 0.0, to: 2400, by: 50)))
+    func bubbleHiddenUntilCaught(ms: Double) {
+        #expect(frame(ms).glowOpacity == 0)
     }
 
-    @Test("ears flop on landing, back ear a beat after the front")
-    func earsFlop() {
-        let front = HopSplashTimeline.pose(at: 960).frontEar
-        let back = HopSplashTimeline.pose(at: 990).backEar
-        #expect(abs(front - (-18)) < 0.01)
-        #expect(abs(back - (-22)) < 0.01)
-        // ...then spring past rest before settling.
-        #expect(HopSplashTimeline.pose(at: 1080).frontEar > 0)
-        #expect(HopSplashTimeline.pose(at: 1110).backEar > 0)
+    @Test("the rabbit is fully there from the end of the fade-in on", arguments: Array(stride(from: 250.0, to: 3000, by: 125)))
+    func rabbitStaysVisible(ms: Double) {
+        #expect(frame(ms).rabbitOpacity == 1)
     }
 
-    @Test("legs trail in flight and tuck on touchdown")
-    func legs() {
-        let flight = HopSplashTimeline.pose(at: 600)
-        #expect(abs(flight.backLeg - 20) < 0.01)
-        #expect(abs(flight.frontLeg - (-22)) < 0.01)
-        let landing = HopSplashTimeline.pose(at: 880)
-        #expect(abs(landing.backLeg - (-14)) < 0.01)
-        #expect(abs(landing.frontLeg - 12) < 0.01)
+    @Test("it is caught as the logo at the top of the jump")
+    func caughtAtCapture() {
+        #expect(frame(HopSplashData.captureMs).image == HopSplashFrame.logo.image)
+        #expect(frame(HopSplashData.captureMs - 20).image != HopSplashFrame.logo.image)
+        #expect(frame(HopSplashData.captureMs).glowOpacity == 0)    // the glow starts there
+        #expect(frame(HopSplashData.captureMs + 100).glowOpacity > 0)
     }
 
-    @Test("touchdown squashes the rabbit and bumps the bubble")
-    func touchdown() {
-        let p = HopSplashTimeline.pose(at: 950)
-        #expect(abs(p.squashX - 1.06) < 0.001)
-        #expect(abs(p.squashY - 0.92) < 0.001)
-        #expect(abs(p.bump - 1.025) < 0.001)
+    @Test("it ends on the logo exactly", arguments: [2800.0, 3000, 4500, 60_000])
+    func endsOnTheLogo(ms: Double) {
+        #expect(frame(ms) == .logo)
     }
 
-    @Test("the bubble overshoots a little as it rises, then settles")
-    func bubbleOvershoot() {
-        let peak = stride(from: 80.0, through: 460, by: 5).map { HopSplashTimeline.pose(at: $0).bubbleScale }.max() ?? 0
-        #expect(peak > 1 && peak < 1.04)
-        #expect(HopSplashTimeline.pose(at: 460).bubbleScale == 1)
+    @Test("one mask per tick until the capture, then the logo's")
+    func oneMaskPerTick() {
+        let capture = Int(HopSplashData.captureMs * HopSplashData.fps / 1000)
+        #expect(HopSplashData.images.count == capture + 1)
+        #expect(HopSplashData.ticks.count == Int(HopSplashData.endMs * HopSplashData.fps / 1000) + 1)
+        for (i, tick) in HopSplashData.ticks.enumerated() {
+            #expect(tick.image == min(i, capture))
+        }
     }
 
-    @Test("trail dots pop to half opacity and are gone before rest")
-    func trail() {
-        let p = HopSplashTimeline.pose(at: 700)
-        #expect(p.dotOpacity.allSatisfy { abs($0 - 0.5) < 0.001 })
-        #expect(HopSplashTimeline.pose(at: 1300).dotOpacity.allSatisfy { $0 == 0 })
+    @Test("every mask is in the asset catalogue")
+    func masksExist() {
+        for i in HopSplashData.images.indices {
+            var f = HopSplashFrame.logo
+            f.image = i
+            #expect(UIImage(named: f.imageName) != nil, "missing \(f.imageName)")
+        }
     }
 
-    @Test("a resting twitch only after rest, alternating ears")
-    func twitch() {
-        #expect(HopSplashTimeline.pose(at: 1400 + 400) == .rest)
-        // Each flick peaks about 90 ms in: back ear first, then the front ear 1.2 s later.
-        #expect(HopSplashTimeline.pose(at: 1400 + 500 + 90).backEar < -8)
-        #expect(HopSplashTimeline.pose(at: 1400 + 500 + 90).frontEar == 0)
-        #expect(HopSplashTimeline.pose(at: 1400 + 1700 + 90).frontEar < -6)
-        #expect(HopSplashTimeline.pose(at: 1400 + 500 + 400) == .rest)
+    @Test("every mask sits on the stage")
+    func masksOnStage() {
+        for image in HopSplashData.images {
+            #expect(image.x >= 0 && image.y >= 0)
+            #expect(image.x + image.width <= 1.001 && image.y + image.height <= 1.001)
+        }
     }
 
-    @Test("Reduce Motion: no movement, only a fade to the logo")
+    @Test("the logo's mask carries the logo's own gradient")
+    func logoGradient() {
+        // docs/design/logo/out/splash/rig.json, in the 730 × 727 frame, on the 940-high stage.
+        let last = HopSplashData.images[HopSplashData.images.count - 1]
+        let stage = 727.0 / 940.0
+        #expect(abs(last.gradientStart.x - 0.216_44) < 1e-4)
+        #expect(abs(last.gradientStart.y - 0.149_93 * stage) < 1e-4)
+        #expect(abs(last.gradientEnd.x - 0.426_06) < 1e-4)
+        #expect(abs(last.gradientEnd.y - 0.819_17 * stage) < 1e-4)
+    }
+
+    @Test("a tap-tap as the \"!\" pops, a light tap as it jumps, a firm one as it is caught, all in order")
+    func haptics() {
+        // The rabbit is fully there when the "!" taps, and the tap-tap ends before the jump.
+        #expect(frame(HopSplashData.bangTapMs).rabbitOpacity == 1)
+        #expect(HopSplashData.bangTapMs + HopSplashView.bangEchoMs < HopSplashData.takeoffTapMs)
+        #expect(HopSplashData.takeoffTapMs < HopSplashData.captureTapMs)
+        #expect(HopSplashData.captureTapMs == HopSplashData.captureMs)
+        #expect(HopSplashData.captureTapMs < HopSplashData.endMs)
+    }
+
+    @Test("Reduce Motion: the logo fades in and nothing moves")
     func reduceMotion() {
-        #expect(HopSplashTimeline.pose(at: 0, reduceMotion: true).logoOpacity == 0)
-        var expected = HopSplashPose.rest
-        expected.logoOpacity = 1
-        #expect(HopSplashTimeline.pose(at: 300, reduceMotion: true) == expected)
-        #expect(HopSplashTimeline.pose(at: 2600, reduceMotion: true) == expected)
-        #expect(HopSplashTimeline.reduceMotionFinishMs < HopSplashTimeline.restMs)
+        #expect(frame(0, reduceMotion: true).rabbitOpacity == 0)
+        for ms in stride(from: 0.0, through: 3000, by: 100) {
+            let f = frame(ms, reduceMotion: true)
+            #expect(f.image == HopSplashFrame.logo.image)
+            #expect(f.glowBlur == 0 && f.glowScale == 1)
+        }
+        #expect(frame(300, reduceMotion: true) == .logo)
+        #expect(HopSplashTimeline.reduceMotionFinishMs < HopSplashData.endMs)
     }
 }
