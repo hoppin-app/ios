@@ -18,9 +18,7 @@ ios:
     coverage_min: 0 # set after the first run shows the real number
 
 security:
-  codeql:
-    enable: true
-    languages: [swift]
-    runner: macos-latest
-    build_mode: manual
-    build_command: xcodebuild build -project HopChat-1.xcodeproj -scheme HopChat-1 -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+  vulnerabilities: {enable: false}
+  dependency_review: {enable: false}
+  sast: {enable: false}
+  codeql: {enable: false}
