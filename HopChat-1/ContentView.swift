@@ -14,12 +14,29 @@ import SwiftUI
 /// Floats the way the website's top bar does once it pins: a frosted capsule
 /// with a hairline edge. The selected tab sits in an ink pill, as the
 /// website's stage bar marks the road a message is on.
+///
+/// Each tab's root screen draws its own copy (so pushed screens cover it).
+/// Switching tabs is instant, with no crossfade, or two copies would show at
+/// once; the new tab's copy then slides its pill over from the tab you left,
+/// so it still looks like one bar.
 struct FloatingTabBar: View {
     @Binding var selectedTab: Int
     var unreadCount: Int = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selection
+    /// Where the pill is drawn; trails `selectedTab` while it slides.
+    @State private var shown: Int
+
+    /// The tab just left, kept until the next tab's bar picks it up.
+    @MainActor private static var slideFrom: Int?
+    private static let slide = Animation.spring(response: 0.3, dampingFraction: 0.72)
+
+    init(selectedTab: Binding<Int>, unreadCount: Int = 0) {
+        _selectedTab = selectedTab
+        self.unreadCount = unreadCount
+        _shown = State(initialValue: Self.slideFrom ?? selectedTab.wrappedValue)
+    }
 
     private let items: [(icon: String, filled: String, label: String)] = [
         ("bubble.left",  "bubble.left.fill",  String(localized: "Chats")),
@@ -44,23 +61,39 @@ struct FloatingTabBar: View {
         .padding(.horizontal, 28)
         .padding(.bottom, 10)
         .frame(maxWidth: 560)
+        // Every tab change brings a different tab's bar on screen, including
+        // one made elsewhere (a notification opening a chat), so this covers all.
+        .onAppear(perform: slideIn)
+    }
+
+    /// The bar of the tab just switched to: start the pill on the tab left
+    /// behind, then slide it home.
+    private func slideIn() {
+        guard let from = Self.slideFrom, from != selectedTab else {
+            Self.slideFrom = nil
+            shown = selectedTab
+            return
+        }
+        Self.slideFrom = nil
+        shown = from
+        Task { @MainActor in
+            withAnimation(Self.slide) { shown = selectedTab }
+        }
     }
 
     @ViewBuilder
     private func tabButton(index: Int) -> some View {
         Button {
-            if reduceMotion {
-                selectedTab = index
-            } else {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.72)) {
-                    selectedTab = index
-                }
-            }
+            guard index != selectedTab else { return }
+            // No animation on the switch itself: it would crossfade the pages,
+            // and with them two copies of this bar.
+            if !reduceMotion { Self.slideFrom = selectedTab }
+            selectedTab = index
         } label: {
             VStack(spacing: 4) {
                 ZStack(alignment: .topTrailing) {
-                    Image(systemName: selectedTab == index ? items[index].filled : items[index].icon)
-                        .font(.body.weight(selectedTab == index ? .semibold : .regular))
+                    Image(systemName: shown == index ? items[index].filled : items[index].icon)
+                        .font(.body.weight(shown == index ? .semibold : .regular))
                         .frame(minHeight: 24)
                         .accessibilityHidden(true)
 
@@ -79,11 +112,11 @@ struct FloatingTabBar: View {
                 Text(items[index].label)
                     .font(.caption2.weight(.semibold))
             }
-            .foregroundStyle(selectedTab == index ? Palette.onInk : Palette.muted)
+            .foregroundStyle(shown == index ? Palette.onInk : Palette.muted)
             .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.vertical, 6)
             .background {
-                if selectedTab == index {
+                if shown == index {
                     Capsule()
                         .fill(Palette.inkFill)
                         .matchedGeometryEffect(id: "selectedTab", in: selection)

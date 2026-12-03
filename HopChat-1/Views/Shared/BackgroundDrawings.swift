@@ -134,35 +134,30 @@ final class BackgroundDrawings: ObservableObject {
 
 /// The drawings, small and faint, drifting behind a screen the way the lava's
 /// blobs do. Motion is a pure function of the clock, so every screen shows the
-/// same frame; it holds still with Reduce Motion, in Low Power Mode, with the
-/// Animated background switch off, or while the app is in the background.
+/// same frame. Core Animation plays it (see `ClockLayerView`), so it costs
+/// the app nothing per frame. It holds still with Reduce Motion, in Low Power
+/// Mode, or with the Animated background switch off.
 struct FloatingDrawings: View {
 
     @StateObject private var drawings = BackgroundDrawings.shared
     @AppStorage(AppConfig.Keys.animatedBackground) private var animated = true
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-
-    private var isPaused: Bool {
-        !animated || reduceMotion || lowPower || scenePhase != .active
-    }
 
     var body: some View {
         let dark = colorScheme == .dark
-        let sprites = drawings.items.map { item in
+        let sprites = drawings.items.compactMap { item -> DrawingSprite? in
             let image = drawings.image(for: item, dark: dark)
-            return DrawingSprite(image: Image(uiImage: image), size: image.size, drift: .init(id: item.id))
+            guard let cgImage = image.cgImage else { return nil }
+            return DrawingSprite(id: item.id, image: cgImage, size: image.size, drift: .init(id: item.id))
         }
         Group {
             if !sprites.isEmpty {
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: isPaused)) { timeline in
-                    let time = animated ? timeline.date.timeIntervalSinceReferenceDate : 0
-                    Canvas(rendersAsynchronously: true) { context, size in
-                        FloatingDrawings.draw(sprites, in: &context, size: size, time: time, dark: dark)
-                    }
-                }
+                FloatingDrawingsLayer(sprites: sprites,
+                                      opacity: dark ? 0.4 : 0.32,
+                                      moving: animated && !reduceMotion && !lowPower,
+                                      stillAtStart: !animated)
             }
         }
         .ignoresSafeArea()
@@ -172,41 +167,77 @@ struct FloatingDrawings: View {
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
     }
+}
 
-    /// Each drawing fits a square a fifth of the screen's short side, wanders
-    /// a slow Lissajous path of its own and rocks a little as it goes.
-    nonisolated static func draw(_ sprites: [DrawingSprite],
-                                 in context: inout GraphicsContext,
-                                 size: CGSize,
-                                 time: TimeInterval,
-                                 dark: Bool) {
+private struct FloatingDrawingsLayer: UIViewRepresentable {
+    let sprites: [DrawingSprite]
+    let opacity: Float
+    let moving: Bool
+    let stillAtStart: Bool
+
+    func makeUIView(context: Context) -> FloatingDrawingsView { FloatingDrawingsView() }
+
+    func updateUIView(_ view: FloatingDrawingsView, context: Context) {
+        view.update(sprites: sprites, opacity: opacity, moving: moving, stillAtStart: stillAtStart)
+    }
+}
+
+/// One layer per drawing. Each fits a square a fifth of the screen's short
+/// side, wanders a slow Lissajous path of its own and rocks a little as it goes.
+private final class FloatingDrawingsView: ClockLayerView {
+
+    private var sprites: [DrawingSprite] = []
+    private var stillAtStart = false
+    private var spriteLayers: [CALayer] = []
+
+    func update(sprites: [DrawingSprite], opacity: Float, moving: Bool, stillAtStart: Bool) {
+        layer.opacity = opacity
+        let changed = sprites.count != self.sprites.count
+            || zip(sprites, self.sprites).contains { $0.id != $1.id || $0.image !== $1.image }
+            || stillAtStart != self.stillAtStart
+        self.sprites = sprites
+        self.stillAtStart = stillAtStart
+        isMoving = moving
+        if changed { setNeedsRebuild() }
+    }
+
+    override func rebuild(size: CGSize, now: TimeInterval) {
+        spriteLayers.forEach { $0.removeFromSuperlayer() }
+        spriteLayers = []
         let side = min(size.width, size.height) * 0.22
-        context.opacity = dark ? 0.4 : 0.32
+        let still = stillAtStart ? 0 : now
         for sprite in sprites {
             guard sprite.size.width > 0, sprite.size.height > 0 else { continue }
             let fit = side / max(sprite.size.width, sprite.size.height)
-            let width = sprite.size.width * fit
-            let height = sprite.size.height * fit
-            let drift = sprite.drift
-            let t = time / drift.period * 2 * .pi
-            let x = size.width * (0.5 + 0.36 * sin(t + drift.phase))
-            let y = size.height * (0.5 + 0.38 * sin(t * drift.ratio + drift.phase * 1.7))
-            var layer = context
-            layer.translateBy(x: x, y: y)
-            layer.rotate(by: .radians(drift.spin * sin(t * 1.3 + drift.phase)))
-            layer.draw(sprite.image, in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height))
+            let motion = sprite.drift.motion(in: size)
+
+            let spriteLayer = CALayer()
+            spriteLayer.contents = sprite.image
+            spriteLayer.contentsGravity = .resizeAspect
+            spriteLayer.bounds = CGRect(x: 0, y: 0, width: sprite.size.width * fit, height: sprite.size.height * fit)
+            spriteLayer.position = CGPoint(x: motion.x.value(at: still), y: motion.y.value(at: still))
+            spriteLayer.transform = CATransform3DMakeRotation(motion.spin.value(at: still), 0, 0, 1)
+            layer.addSublayer(spriteLayer)
+            spriteLayers.append(spriteLayer)
+
+            guard isMoving else { continue }
+            spriteLayer.add(motion.x.animation(keyPath: "position.x", on: spriteLayer, now: now), forKey: "x")
+            spriteLayer.add(motion.y.animation(keyPath: "position.y", on: spriteLayer, now: now), forKey: "y")
+            spriteLayer.add(motion.spin.animation(keyPath: "transform.rotation.z", on: spriteLayer, now: now),
+                            forKey: "spin")
         }
     }
 }
 
 /// One drawing as the background draws it.
-nonisolated struct DrawingSprite {
-    let image: Image
+struct DrawingSprite {
+    let id: String
+    let image: CGImage
     let size: CGSize
     let drift: Drift
 
     /// Where it wanders: different for each drawing, the same every launch.
-    nonisolated struct Drift {
+    struct Drift {
         /// Seconds for one horizontal swing.
         let period: Double
         /// Vertical frequency relative to horizontal.
@@ -222,6 +253,16 @@ nonisolated struct DrawingSprite {
             ratio = 0.55 + 0.7 * unit(8)
             phase = 2 * .pi * unit(16)
             spin = 0.06 + 0.1 * unit(24)
+        }
+
+        /// The path across a screen of `size`: a Lissajous figure, plus a rock.
+        func motion(in size: CGSize) -> (x: ClockSine, y: ClockSine, spin: ClockSine) {
+            (x: ClockSine(center: size.width * 0.5, amplitude: size.width * 0.36,
+                          period: period, phase: phase),
+             y: ClockSine(center: size.height * 0.5, amplitude: size.height * 0.38,
+                          period: period / ratio, phase: phase * 1.7),
+             spin: ClockSine(center: 0, amplitude: spin,
+                             period: period / 1.3, phase: phase))
         }
     }
 }
