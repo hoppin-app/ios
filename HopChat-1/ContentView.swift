@@ -102,6 +102,34 @@ struct FloatingTabBar: View {
     }
 }
 
+// MARK: - Bar placement
+
+extension EnvironmentValues {
+    /// The selected tab, so each tab's root screen can draw the bar.
+    @Entry var selectedTab: Binding<Int> = .constant(0)
+}
+
+/// The floating bar belongs to a tab's root screen, so anything pushed on
+/// top covers it, the way iOS hides the system tab bar. A global
+/// "is a chat open" flag kept drifting out of sync with navigation.
+private struct FloatingTabBarInset: ViewModifier {
+    @Environment(\.selectedTab) private var selectedTab
+    @ObservedObject private var store = ConversationStore.shared
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom, spacing: 0) {
+            if store.showTabBar {
+                FloatingTabBar(selectedTab: selectedTab,
+                               unreadCount: store.totalUnreadCount)
+            }
+        }
+    }
+}
+
+extension View {
+    func floatingTabBar() -> some View { modifier(FloatingTabBarInset()) }
+}
+
 // MARK: - Content View
 
 struct ContentView: View {
@@ -199,15 +227,7 @@ struct ContentView: View {
                 .toolbar(.hidden, for: .tabBar)
                 .tag(2)
         }
-        // The inset below doesn't reach screens pushed inside a tab, so the
-        // last row of a long list ended up under the floating bar.
-        .contentMargins(.bottom, store.showTabBar ? 80 : 0, for: .scrollContent)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if store.showTabBar {
-                FloatingTabBar(selectedTab: $selectedTab,
-                               unreadCount: store.totalUnreadCount)
-            }
-        }
+        .environment(\.selectedTab, $selectedTab)
         .safeAreaInset(edge: .top, spacing: 0) {
             ConnectionBanner(state: service.connectionState)
         }

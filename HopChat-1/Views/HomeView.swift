@@ -98,6 +98,7 @@ struct ChatListView: View {
                 }
             }
             .appBackground()
+            .floatingTabBar()
             .navigationTitle(showingArchived ? Text("Archived") : Text("Chats"))
             .navigationBarTitleDisplayMode(.large)
             .toolbar {

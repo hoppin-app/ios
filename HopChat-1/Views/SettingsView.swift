@@ -70,6 +70,7 @@ struct SettingsView: View {
             }
             .listStyle(.insetGrouped)
             .appBackground()
+            .floatingTabBar()
             .navigationTitle(Text("Settings"))
         }
     }

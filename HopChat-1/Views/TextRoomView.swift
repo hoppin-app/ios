@@ -211,14 +211,12 @@ struct TextRoomView: View {
         .onAppear {
             NotificationService.shared.activeConversationID = conversationID
             kad.markRead(conversationID: conversationID)
-            store.holdTabBarHidden()
             Task { await kad.translateMissing(in: conversationID) }
         }
         .onDisappear {
             if NotificationService.shared.activeConversationID == conversationID {
                 NotificationService.shared.activeConversationID = nil
             }
-            store.releaseTabBar()
         }
         .onChange(of: messages.count) { _, _ in
             // New mail while the thread is open counts as read.
