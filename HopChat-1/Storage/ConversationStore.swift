@@ -38,12 +38,9 @@ final class ConversationStore: ObservableObject {
 
     // MARK: - Published state
 
-    /// Derived, never assigned: going back from one chat and straight into
-    /// another can run the new chat's onAppear before the old one's
-    /// onDisappear, so a plain flag ended up showing the bar over the composer.
+    /// Hidden only while multi-selecting chats. Pushed screens cover the bar
+    /// on their own, since it's attached to each tab's root screen.
     @Published private(set) var showTabBar: Bool = true
-    /// Open chat screens, each holding the bar hidden until it disappears.
-    private var tabBarHolds = 0
     /// Multi-select on the chat list swaps the bar for its action bar.
     private var isSelectingChats = false
     @Published private(set) var contacts: [Contact] = []
@@ -125,23 +122,13 @@ final class ConversationStore: ObservableObject {
 
     // MARK: - Tab bar
 
-    func holdTabBarHidden() {
-        tabBarHolds += 1
-        refreshTabBar()
-    }
-
-    func releaseTabBar() {
-        tabBarHolds = max(0, tabBarHolds - 1)
-        refreshTabBar()
-    }
-
     func setSelectingChats(_ selecting: Bool) {
         isSelectingChats = selecting
         refreshTabBar()
     }
 
     private func refreshTabBar() {
-        let show = tabBarHolds == 0 && !isSelectingChats
+        let show = !isSelectingChats
         if showTabBar != show { showTabBar = show }
     }
 
