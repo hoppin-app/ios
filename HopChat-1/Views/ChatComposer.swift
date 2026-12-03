@@ -24,7 +24,9 @@ import os
 
 struct ChatComposer: View {
 
-    @Binding var text: String
+    /// The draft lives here, not in the chat screen: as the chat's state,
+    /// every keystroke redrew the whole conversation.
+    @State private var text = ""
 
     /// Sending is blocked (unacknowledged key change, keys not ready, …).
     var isSendBlocked: Bool = false
@@ -37,7 +39,8 @@ struct ChatComposer: View {
     /// strongest hint about what language the draft is being written in.
     var conversationLanguage: String? = nil
 
-    var onSend: () -> Void
+    /// Gets the trimmed text; the field is cleared before it is called.
+    var onSend: (String) -> Void
     var onImage: (Data) -> Void
     var onTyping: () -> Void = {}
 
@@ -62,6 +65,13 @@ struct ChatComposer: View {
     private var suggestionLanguage: String {
         TypingAssistant.resolvedLanguage(conversationLanguage: conversationLanguage,
                                          appLanguage: appLanguageRaw.isEmpty ? nil : appLanguageRaw)
+    }
+
+    private func send() {
+        let body = trimmed
+        guard !body.isEmpty, !isSendBlocked else { return }
+        text = ""
+        onSend(body)
     }
 
     private var trimmed: String {
@@ -123,7 +133,7 @@ struct ChatComposer: View {
                     .accessibilityLabel(Text(placeholder))
 
                 Button {
-                    onSend()
+                    send()
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.body.weight(.bold))

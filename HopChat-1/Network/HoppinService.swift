@@ -706,7 +706,7 @@ final class KademliaService: ObservableObject {
         //    rings their phone; receipts and updates wait for the next open.
         do {
             try await server.deposit(envelope, notify: payload.isStoredMessage)
-            connectionState = .online
+            setOnline()
             return .relay
         } catch let error as ServerError {
             Log.net.debug("Relay deposit failed: \(String(describing: error), privacy: .public)")
@@ -738,7 +738,7 @@ final class KademliaService: ObservableObject {
                 guard let resealed = try? reseal(envelope, payload: payload, to: phone) else { return nil }
                 do {
                     try await server.deposit(resealed, notify: payload.isStoredMessage)
-                    connectionState = .online
+                    setOnline()
                     return .relay
                 } catch {
                     connectionState = .offline
@@ -831,7 +831,7 @@ final class KademliaService: ObservableObject {
     private func decideTrust(_ certificate: IdentityCertificate, for phone: String) -> TrustDecision {
         switch trust.evaluate(certificate) {
         case .trusted:
-            trust.updatePinnedCertificate(certificate)
+            // evaluate() already refreshed the pin with this certificate.
             return .ok(certificate)
         case .newContact:
             return .ok(certificate)
@@ -876,8 +876,27 @@ final class KademliaService: ObservableObject {
         return recipients.allSatisfy { phone in
             guard !trust.hasPendingKeyChange(phone),
                   let cert = trust.pinnedCertificate(for: phone) else { return false }
-            return cert.isValid(serverKeyBase64: server.serverKeyBase64, now: now)
+            return isPinnedCertificateValid(cert)
         }
+    }
+
+    /// Certificates whose signature already verified against a server key.
+    /// The chat screen asks on every redraw, and a group asks once per
+    /// member; an Ed25519 check each time added up. Keyed by the signed
+    /// fields plus the signature, so a changed field never reuses a pass.
+    /// Only passes are kept; the time window is still checked every call.
+    private var verifiedCertificates: [String: String] = [:]
+
+    private func isPinnedCertificateValid(_ cert: IdentityCertificate) -> Bool {
+        let serverKey = server.serverKeyBase64
+        let key = (cert.signedFields + [cert.sig]).joined(separator: "\u{1F}")
+        if cert.v == 1, verifiedCertificates[key] == serverKey {
+            let t = Int64(now.timeIntervalSince1970)
+            return t >= cert.issuedAt - 300 && t < cert.expiresAt
+        }
+        guard cert.isValid(serverKeyBase64: serverKey, now: now) else { return false }
+        verifiedCertificates[key] = serverKey
+        return true
     }
 
     // MARK: - Relay loop (contract §7)
@@ -895,7 +914,7 @@ final class KademliaService: ObservableObject {
                 }
 
                 let envelopes = try await server.fetch(wait: AppConfig.relayFetchWait, max: 50)
-                connectionState = .online
+                setOnline()
                 if envelopes.isEmpty {
                     relayBackoff.reset()
                     continue
@@ -2168,6 +2187,12 @@ final class KademliaService: ObservableObject {
 
     // MARK: - Presence (contract §17 — nothing is reported to the server)
 
+    /// Every send and poll confirms we're online. Only publish the change,
+    /// not each confirmation, or every screen watching redraws each time.
+    private func setOnline() {
+        if connectionState != .online { connectionState = .online }
+    }
+
     private func updatePresence() {
         var map: [String: PresenceStatus] = [:]
         for contact in store.contacts {
@@ -2176,7 +2201,8 @@ final class KademliaService: ObservableObject {
         for peer in routing.allPeers where map[peer.phone] == nil {
             map[peer.phone] = presence(for: peer.phone)
         }
-        presenceMap = map
+        // Assigning an equal map still tells every observer to redraw.
+        if map != presenceMap { presenceMap = map }
     }
 
     private func presence(for phone: String) -> PresenceStatus {

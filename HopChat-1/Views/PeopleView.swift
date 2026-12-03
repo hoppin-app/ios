@@ -113,6 +113,11 @@ struct PeopleView: View {
     private var sort: PeopleSort { PeopleSort(rawValue: sortRaw) ?? .name }
 
     var body: some View {
+        // One sort and one pass per redraw, instead of a sort for each list.
+        let groups = partitioned
+        let pendingKeyChangeContacts = groups.pending
+        let activeContacts = groups.active
+        let blockedContacts = groups.blocked
         NavigationStack {
             List {
                 Group {
@@ -298,16 +303,16 @@ struct PeopleView: View {
         }
     }
 
-    private var pendingKeyChangeContacts: [Contact] {
-        matching.filter { !$0.isBlocked && trust.pendingKeyChanges.contains($0.phone) }
-    }
-
-    private var activeContacts: [Contact] {
-        matching.filter { !$0.isBlocked && !trust.pendingKeyChanges.contains($0.phone) }
-    }
-
-    private var blockedContacts: [Contact] {
-        matching.filter(\.isBlocked)
+    /// The matching contacts split into the three sections, keeping order.
+    private var partitioned: (pending: [Contact], active: [Contact], blocked: [Contact]) {
+        var pending: [Contact] = [], active: [Contact] = [], blocked: [Contact] = []
+        let changed = trust.pendingKeyChanges
+        for contact in matching {
+            if contact.isBlocked { blocked.append(contact) }
+            else if changed.contains(contact.phone) { pending.append(contact) }
+            else { active.append(contact) }
+        }
+        return (pending, active, blocked)
     }
 }
 

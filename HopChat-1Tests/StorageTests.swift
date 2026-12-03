@@ -944,29 +944,8 @@ struct StoreWipeTests {
 @Suite("ConversationStore — tab bar")
 struct StoreTabBarTests {
 
-    @Test("leaving one chat after entering the next keeps the bar hidden")
-    func overlappingChats() {
-        let temp = TempDirectory()
-        let store = makeStore(temp.url)
-
-        store.holdTabBarHidden()      // chat A opens
-        store.holdTabBarHidden()      // chat B appears before A has gone
-        store.releaseTabBar()         // A's onDisappear arrives late
-        #expect(store.showTabBar == false)
-
-        store.releaseTabBar()         // back to the list
-        #expect(store.showTabBar == true)
-    }
-
-    @Test("an extra release cannot leave the bar shown over a chat")
-    func unbalancedRelease() {
-        let temp = TempDirectory()
-        let store = makeStore(temp.url)
-
-        store.releaseTabBar()
-        store.holdTabBarHidden()
-        #expect(store.showTabBar == false)
-    }
+    // Chats no longer hide the bar through the store: each tab root has its
+    // own bar, so a pushed chat covers it. Only select mode goes through here.
 
     @Test("select mode hides the bar until it ends")
     func selecting() {

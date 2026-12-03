@@ -263,6 +263,7 @@ final class ConversationStore: ObservableObject {
 
     /// Awaits every pending write. Tests and app-background hooks use this.
     func flush() async {
+        flushSeen()
         let chain = writeChain
         _ = await chain?.value
         await writer.flush()
@@ -716,8 +717,42 @@ final class ConversationStore: ObservableObject {
 
     func recordSeenEnvelope(_ id: String) {
         guard seenEnvelopes[id] == nil else { return }
-        seenEnvelopes[id] = Int64(now().timeIntervalSince1970)
-        if !pruneSeen(persist: false) { persistSeen() }
+        let stamp = now()
+        seenEnvelopes[id] = Int64(stamp.timeIntervalSince1970)
+        // Filtering the whole set for every envelope was wasted work: prune
+        // at most hourly (or if the set has grown well past its cap).
+        if stamp >= nextSeenPrune || seenEnvelopes.count > Self.seenCap + 1_000 {
+            nextSeenPrune = stamp.addingTimeInterval(3600)
+            if pruneSeen(persist: false) { return }
+        }
+        scheduleSeenPersist()
+    }
+
+    private var nextSeenPrune = Date.distantPast
+
+    /// A fetch brings up to 50 envelopes at once; write the set once for the
+    /// batch instead of re-encoding all of it per envelope.
+    private var seenPersistTask: Task<Void, Never>?
+
+    private func scheduleSeenPersist() {
+        guard seenPersistTask == nil else { return }
+        seenNeedsPersist = true
+        seenPersistTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self else { return }
+            self.flushSeen()
+        }
+    }
+
+    private var seenNeedsPersist = false
+
+    /// Writes the seen set now if a batched write is waiting.
+    private func flushSeen() {
+        seenPersistTask?.cancel()
+        seenPersistTask = nil
+        guard seenNeedsPersist else { return }
+        seenNeedsPersist = false
+        persistSeen()
     }
 
     /// Drops entries older than 30 days and caps the set. Returns true if it persisted.
@@ -755,6 +790,9 @@ final class ConversationStore: ObservableObject {
         messages = [:]
         unreadCounts = [:]
         seenEnvelopes = [:]
+        seenPersistTask?.cancel()
+        seenPersistTask = nil
+        seenNeedsPersist = false
         totalUnreadCount = 0
 
         if let defaults = legacyDefaults {
