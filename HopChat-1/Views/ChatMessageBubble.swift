@@ -227,6 +227,8 @@ struct ChatMessageBubble: View {
     var isOffline = false
 
     var onTapImage: (URL) -> Void = { _ in }
+    /// When set, the full-screen viewer zooms out of this photo.
+    var imageTransition: Namespace.ID? = nil
     var onRetry: () -> Void = {}
     var onTapReply: (String) -> Void = { _ in }
 
@@ -345,6 +347,7 @@ struct ChatMessageBubble: View {
                     .frame(maxWidth: 240, maxHeight: 300)
                     .frame(minWidth: 120, minHeight: 90)
                     .clipped()
+                    .modifier(ZoomSource(id: imageURL, namespace: imageTransition))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Photo. Double tap to view full screen."))
@@ -504,61 +507,58 @@ struct BubbleShape: Shape {
 
 // MARK: - Full-screen image viewer
 
+/// Marks a photo as where the full-screen viewer zooms out of, when the
+/// caller passed a namespace.
+private struct ZoomSource: ViewModifier {
+    let id: URL
+    let namespace: Namespace.ID?
+    func body(content: Content) -> some View {
+        if let namespace {
+            content.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
 struct FullScreenImageViewer: View {
 
     let url: URL
 
-    @Environment(\.dismiss) private var dismiss
     @State private var saveState: SaveState = .idle
 
     private enum SaveState: Equatable {
         case idle, saving, saved, failed(String)
     }
 
+    /// Pinch, double-tap and pan to zoom; drag down to close (see
+    /// ZoomableImageViewer). Save to Photos sits top right.
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Color.black.ignoresSafeArea()
-                CachedFileImage(url: url, maxPixel: 2400)
-                    .aspectRatio(contentMode: .fit)
-                    .accessibilityLabel(Text("Photo"))
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel(Text("Close"))
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        Task { await save() }
-                    } label: {
-                        if saveState == .saving {
-                            ProgressView()
-                        } else {
-                            Image(systemName: saveState == .saved
-                                  ? "checkmark.circle.fill"
-                                  : "square.and.arrow.down")
-                        }
-                    }
-                    .disabled(saveState == .saving || saveState == .saved)
-                    .accessibilityLabel(Text("Save to Photos"))
+        ZoomableImageViewer(url: url) {
+            Button {
+                Task { await save() }
+            } label: {
+                if saveState == .saving {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: saveState == .saved
+                          ? "checkmark.circle.fill"
+                          : "square.and.arrow.down")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 44, height: 44)
                 }
             }
-            .safeAreaInset(edge: .bottom) {
-                if case .failed(let message) = saveState {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(.white)
-                        .padding(12)
-                        .frame(maxWidth: .infinity)
-                        .background(.red.opacity(0.85))
-                }
+            .disabled(saveState == .saving || saveState == .saved)
+            .accessibilityLabel(Text("Save to Photos"))
+        }
+        .overlay(alignment: .bottom) {
+            if case .failed(let message) = saveState {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.white)
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .background(.red.opacity(0.85))
             }
         }
     }

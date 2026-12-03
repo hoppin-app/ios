@@ -27,6 +27,11 @@ nonisolated enum Palette {
     static let ink = Color("HopInk")
     /// Text and icons on ink.
     static let onInk = Color("HopOnInk")
+    /// What ink fills use: the app icon's rabbit grey, lighter at the top,
+    /// soft grey to near-black in light mode and white to silver in dark.
+    /// Text on it is still `onInk`.
+    static let inkFill = LinearGradient(colors: [Color("HopRabbitTop"), Color("HopRabbitBottom")],
+                                        startPoint: .top, endPoint: .bottom)
     /// The violet accent, for marks only: onboarding's icons. Lavender in
     /// dark mode. Never for text. (The logo itself is grey and never tinted.)
     static let accent = Color("HopAccent")
@@ -57,7 +62,7 @@ struct InkButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(Palette.onInk)
-            .background(Palette.ink, in: Capsule())
+            .background(Palette.inkFill, in: Capsule())
             .contentShape(Capsule())
             .opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.35)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
