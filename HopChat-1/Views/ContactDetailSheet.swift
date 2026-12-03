@@ -11,7 +11,7 @@
 //
 //  Two ways in:
 //   • `ContactDetailSheet` — a normal sheet (People tab).
-//   • `.contactDetailBloom(…)` — from a chat: the chat blurs back, a panel
+//   • `.contactDetailBloom(…)` — from a chat: the chat dims, a frosted panel
 //     fades in, the header avatar flies into it and the tiles rise in turn.
 //
 
@@ -69,7 +69,7 @@ extension View {
     }
 
     /// The chat-header panel itself, shared by the contact and group cards:
-    /// the chat blurs back, the panel fades in over the app's backdrop, and
+    /// the chat dims, a frosted panel grows out of the header, and
     /// it closes from its X, its grabber, a tap outside or Escape.
     /// `content` gets the close action and the avatar namespace (nil with
     /// Reduce Motion, so nothing flies).
@@ -93,14 +93,15 @@ private struct BloomPanel<Panel: View>: ViewModifier {
     private var open: Bool { isPresented }
 
     func body(content: Content) -> some View {
+        // No blur or scale on the chat itself: animating a full-screen blur
+        // over a live list and the lava dropped frames, and keeping those
+        // filters on the chat broke the header's scroll edge blur.
         content
-            .blur(radius: open ? 10 : 0)
-            .scaleEffect(open && !reduceMotion ? 0.94 : 1)
             .allowsHitTesting(!open)
             .overlay {
                 ZStack(alignment: .top) {
                     if open {
-                        Color.black.opacity(0.22 * (1 - min(dragY / 400, 1)))
+                        Color.black.opacity(0.3 * (1 - min(dragY / 400, 1)))
                             .ignoresSafeArea()
                             .onTapGesture { close() }
                             .transition(.opacity)
@@ -121,7 +122,8 @@ private struct BloomPanel<Panel: View>: ViewModifier {
         panelContent(close, reduceMotion ? nil : namespace)
             .padding(.top, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // The app's own backdrop (lava or plain), not a flat canvas.
+            // The app's own backdrop, lava and drawings. Core Animation plays
+            // both, so a second copy over the chat costs next to nothing.
             .background {
                 AppBackground()
                     .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
@@ -133,9 +135,9 @@ private struct BloomPanel<Panel: View>: ViewModifier {
             .padding(.bottom, 8)
             .ignoresSafeArea(edges: .bottom)
             .offset(y: dragY)
-            .transition(.asymmetric(
-                insertion: reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .top).combined(with: .opacity),
-                removal: .opacity))
+            // Closing is opening in reverse: it shrinks back into the header.
+            .transition(reduceMotion ? .opacity
+                        : .scale(scale: 0.92, anchor: .top).combined(with: .opacity))
             .accessibilityAddTraits(.isModal)
             .accessibilityAction(.escape) { close() }
     }
@@ -237,7 +239,7 @@ private struct ContactDetailContent: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                hero.rise(0, revealed)
+                hero
                 actions.rise(1, revealed)
                 ContactTrustCard(contact: live).rise(2, revealed)
                 facts.rise(3, revealed)
@@ -256,7 +258,8 @@ private struct ContactDetailContent: View {
         .onAppear {
             guard !revealed else { return }
             if isPanel && !reduceMotion {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { revealed = true }
+                // Next run loop, so the cascade animates from its start state.
+                Task { @MainActor in revealed = true }
             } else {
                 revealed = true
             }
@@ -348,6 +351,10 @@ private struct ContactDetailContent: View {
                 }
             }
             .accessibilityElement(children: .combine)
+            // Only the text rises. The avatar is the matched-geometry target
+            // the header photo flies to; moving it with the cascade made the
+            // flight bend and hop up at the end.
+            .rise(0, revealed)
             Spacer(minLength: 0)
             heroAvatar
         }
@@ -549,16 +556,16 @@ struct Rise: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(revealed ? 1 : 0)
-            .offset(y: revealed ? 0 : 28)
-            .blur(radius: revealed ? 0 : 8)
-            .scaleEffect(revealed ? 1 : 0.96)
-            .animation(.spring(response: 0.55, dampingFraction: 0.8).delay(Double(index) * 0.07),
+            .offset(y: revealed ? 0 : 20)
+            .scaleEffect(revealed ? 1 : 0.97)
+            .animation(.spring(response: 0.45, dampingFraction: 0.85).delay(Double(index) * 0.04),
                        value: revealed)
     }
 }
 
 extension View {
-    /// Cascade: each block rises, unblurs and fades in a beat after the one above.
+    /// Cascade: each block rises and fades in a beat after the one above.
+    /// No blur: five animated blurs at once were part of the lag.
     func rise(_ index: Int, _ revealed: Bool) -> some View {
         modifier(Rise(index: index, revealed: revealed))
     }

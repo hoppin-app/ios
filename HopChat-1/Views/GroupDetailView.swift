@@ -74,7 +74,8 @@ private struct GroupDetailContent: View {
             if reduceMotion {
                 revealed = true
             } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { revealed = true }
+                // Next run loop, so the cascade animates from its start state.
+                Task { @MainActor in revealed = true }
             }
         }
     }
@@ -82,7 +83,7 @@ private struct GroupDetailContent: View {
     private func content(_ group: ChatGroup) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                hero(group).rise(0, revealed)
+                hero(group)
                 if let errorMessage { errorBox(errorMessage) }
                 actions(group).rise(1, revealed)
                 membersCard(group).rise(2, revealed)
@@ -172,6 +173,8 @@ private struct GroupDetailContent: View {
                 }
             }
             .accessibilityElement(children: .combine)
+            // Only the text rises; the avatar is where the header photo lands.
+            .rise(0, revealed)
             Spacer(minLength: 0)
             heroAvatar(group)
         }
