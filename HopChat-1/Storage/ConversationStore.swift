@@ -308,7 +308,9 @@ final class ConversationStore: ObservableObject {
         }
         if let jpeg = avatarJPEG {
             do {
+                let old = contacts[idx].avatarFilename
                 let filename = try media.saveAvatar(jpeg, phone: phone)
+                if old != filename {media.deleteImage(old)}
                 contacts[idx].avatarFilename = filename
                 changed = true
             } catch {

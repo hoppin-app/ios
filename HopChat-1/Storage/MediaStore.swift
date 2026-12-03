@@ -11,6 +11,7 @@ import Foundation
 import CryptoKit
 import os
 
+
 nonisolated struct MediaStore: Sendable {
 
     let mediaDirectory: URL
@@ -71,7 +72,7 @@ nonisolated struct MediaStore: Sendable {
     @discardableResult
     func saveAvatar(_ data: Data, phone: String) throws -> String {
         ensureDirectories()
-        let filename = "\(MediaStore.sha256Hex(phone)).jpg"
+        let filename = "\(MediaStore.sha256Hex(phone).prefix(16))-\(MediaStore.sha256Hex(data.base64EncodedString()).prefix(8)).jpg"
         try data.write(to: avatarsDirectory.appendingPathComponent(filename),
                        options: StorageProtection.writingOptions)
         return filename
