@@ -16,30 +16,36 @@ import os
 /// avatars directory so account deletion wipes it with everything else.
 nonisolated enum SelfProfilePhoto {
 
-    static let filename = "self-profile.jpg"
+    static let key = "hoppin.self-profile.jpg"
+    
+    static var filename: String? {
+        UserDefaults.standard.string(forKey: key)
+    }
 
     @MainActor
     static var url: URL? {
+        guard let filename else {return nil}
         let url = ConversationStore.shared.avatarURL(filename)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     @MainActor
     static func write(_ jpeg: Data) {
-        let url = ConversationStore.shared.avatarURL(filename)
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true)
-            try jpeg.write(to: url,
-                           options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        } catch {
-            Log.ui.error("Could not save profile photo: \(String(describing: error), privacy: .public)")
+        let name = "self-profile-\(UUID().uuidString.prefix(8)).jpg"
+        let url = ConversationStore.shared.avatarURL(name)
+        do{
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try jpeg.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                remove()
+                UserDefaults.standard.set(name, forKey: key)
+            }catch {
+                Log.ui.error("Could not save profile error:\(String(describing:error), privacy:.public)")
+            }
         }
-    }
 
-    @MainActor
-    static func remove() {
-        try? FileManager.default.removeItem(at: ConversationStore.shared.avatarURL(filename))
+    @MainActor static func remove() {
+        if let filename { try? FileManager.default.removeItem(at: ConversationStore.shared.avatarURL(filename)) }
+        UserDefaults.standard.removeObject(forKey: key)
     }
 
     /// Scales to a 256 px square-ish image and compresses until it fits the
@@ -82,26 +88,42 @@ struct SettingsProfileView: View {
     @State private var isBusy = false
     @State private var errorMessage: String?
     @FocusState private var nameFocused: Bool
+    
+    @State private var showPhoto = false
+    @Namespace private var photoZoom
 
     var body: some View {
         Form {
             Group {
                 Section {
                     VStack(spacing: 14) {
-                        AvatarView(name: displayName.isEmpty ? "?" : displayName,
-                                   imageURL: avatarURL,
-                                   size: 96)
-                            .accessibilityLabel(Text(avatarURL == nil
-                                                     ? "No profile photo"
-                                                     : "Your profile photo"))
-
+                        Button{ showPhoto = true} label: {
+                            AvatarView(name: displayName.isEmpty ? "?" : displayName,
+                                                                      imageURL: avatarURL,
+                                                                      size: 96)
+                                       .matchedTransitionSource(id: "profile-photo", in: photoZoom)
+                                       .onTapGesture {
+                                           if avatarURL != nil {showPhoto = true}
+                                       }
+                           .accessibilityElement()
+                           .accessibilityLabel(Text("Your profile photo"))
+                           .accessibilityHint(Text("Opens the photo full screen"))
+                           .accessibilityAddTraits(.isButton)
+                           .accessibilityAction { showPhoto = true }
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(avatarURL == nil)
+                       
+                        
                         PhotosPicker(selection: $pickedItem, matching: .images, photoLibrary: .shared()) {
                             Text(avatarURL == nil ? "Add photo" : "Change photo")
                                 .font(.body)
                                 .frame(minWidth: 44, minHeight: 44)
                         }
+                        .buttonStyle(.borderless)
                         .disabled(isBusy)
-
+                        
+                        
                         if avatarURL != nil {
                             Button(role: .destructive) {
                                 removePhoto()
@@ -167,6 +189,12 @@ struct SettingsProfileView: View {
         .task {
             editedName = displayName
             avatarURL = SelfProfilePhoto.url
+        }
+        .fullScreenCover(isPresented: $showPhoto) {
+            if let avatarURL {
+                ZoomableImageViewer(url: avatarURL, title: displayName)
+                    .navigationTransition(.zoom(sourceID: "profile-photo", in: photoZoom))
+            }
         }
         .onChange(of: pickedItem) { _, item in
             guard let item else { return }
