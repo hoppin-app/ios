@@ -41,6 +41,58 @@ struct ContactServiceTests {
         }
         #expect(harness.store.contacts.isEmpty)
     }
+
+    @Test("An unknown sender can be saved without losing their chat or profile")
+    func savePendingContact() async throws {
+        let serverKey = Curve25519.Signing.PrivateKey()
+        let harness = try await ServiceHarness.offline(phone: "+351912345678",
+                                                       serverKey: serverKey)
+        let phone = "+14155552671"
+        let (_, certificate) = try IdentityFactory.makeLocal(phone: phone, serverKey: serverKey)
+        harness.trust.evaluate(certificate)
+        harness.store.addContact(Contact(phone: phone, name: phone, profileName: "Bob",
+                                         isPendingContact: true))
+        harness.store.appendMessage(StoredMessage(conversationID: phone, fromPhone: phone,
+                                                   toPhone: harness.phone, body: "Hello",
+                                                   isFromMe: false))
+
+        let saved = try await harness.service.addContact(phone: "+1 (415) 555-2671", name: "Robert")
+        #expect(saved.isSaved)
+        #expect(saved.name == "Robert")
+        #expect(saved.profileName == "Bob")
+        #expect(harness.store.contacts.count == 1)
+        #expect(harness.store.thread(phone).first?.body == "Hello")
+        await #expect(throws: ServiceError.contactAlreadyExists) {
+            try await harness.service.addContact(phone: phone, name: "Another name")
+        }
+
+        await harness.store.flush()
+        let reloaded = ConversationStore(directory: harness.store.directory, legacyDefaults: nil)
+        #expect(reloaded.contact(for: phone)?.isSaved == true)
+        #expect(reloaded.contact(for: phone)?.name == "Robert")
+        #expect(reloaded.thread(phone).first?.body == "Hello")
+    }
+
+    @Test("An unverified group member cannot be saved as a contact")
+    func unsavedMemberRequiresCertificate() async throws {
+        let harness = try await ServiceHarness.offline(phone: "+351912345678",
+                                                       serverKey: Curve25519.Signing.PrivateKey())
+        let phone = "+14155552671"
+        harness.store.addContact(Contact(phone: phone, name: phone, isPendingContact: true))
+        await #expect(throws: ServiceError.notOnhoppin) {
+            try await harness.service.addContact(phone: phone, name: "Bob")
+        }
+        #expect(harness.store.contact(for: phone)?.isSaved == false)
+    }
+
+    @Test("Contacts saved before this update remain saved")
+    func legacyContactIsSaved() throws {
+        let encoded = try JSONEncoder().encode(Contact(phone: "+14155552671", name: "Bob"))
+        var object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object.removeValue(forKey: "isPendingContact")
+        let oldData = try JSONSerialization.data(withJSONObject: object)
+        #expect(try JSONDecoder().decode(Contact.self, from: oldData).isSaved)
+    }
 }
 
 // MARK: - Helpers
@@ -398,6 +450,47 @@ struct StoreUnreadTests {
 @MainActor
 @Suite("ConversationStore — contacts and conversations")
 struct StoreContactTests {
+
+    @Test("Deleting a left group removes it, while deleting an active chat keeps membership")
+    func deleteGroupConversation() async {
+        let temp = TempDirectory()
+        let store = makeStore(temp.url)
+        let active = ChatGroup(id: "active", name: "Active", members: ["+14155552671"], admins: [])
+        let left = ChatGroup(id: "left", name: "Left", members: [], admins: [], isActive: false)
+        store.upsertGroup(active)
+        store.upsertGroup(left)
+        store.appendMessage(message("a", conversation: "group:active"))
+        store.appendMessage(message("b", conversation: "group:left"))
+
+        store.deleteConversation("group:active")
+        store.deleteConversation("group:left")
+        #expect(store.group(id: "active") != nil)
+        #expect(store.group(id: "left") == nil)
+        #expect(store.thread("group:active").isEmpty)
+        #expect(store.thread("group:left").isEmpty)
+
+        await store.flush()
+        let reloaded = makeStore(temp.url)
+        #expect(reloaded.group(id: "active") != nil)
+        #expect(reloaded.group(id: "left") == nil)
+        #expect(reloaded.thread("group:left").isEmpty)
+    }
+
+    @Test("Leaving a group honours the history choice", arguments: [true, false])
+    func leaveGroup(keepHistory: Bool) async throws {
+        let harness = try await ServiceHarness.offline(phone: "+351912345678",
+                                                       serverKey: Curve25519.Signing.PrivateKey())
+        let group = ChatGroup(id: "g1", name: "Trip",
+                              members: [harness.phone], admins: [harness.phone])
+        harness.store.upsertGroup(group)
+        harness.store.appendMessage(message("m1", conversation: "group:g1"))
+
+        await harness.service.leaveGroup("g1", keepHistory: keepHistory)
+        #expect(harness.store.group(id: "g1")?.isActive == (keepHistory ? false : nil))
+        #expect(harness.store.thread("group:g1").count == (keepHistory ? 1 : 0))
+        await harness.service.leaveGroup("g1", keepHistory: false)
+        #expect(harness.store.thread("group:g1").count == (keepHistory ? 1 : 0))
+    }
 
     @Test("removeContact(deleteMessages:) honours both choices")
     func removeContact() async {

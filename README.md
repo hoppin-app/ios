@@ -12,6 +12,10 @@ parent repo to get every part side by side.
 Open `HopChat-1.xcodeproj` in Xcode 26 and run the `HopChat-1` scheme on an
 iPhone simulator or device.
 
+When a new person messages you, their chat offers **Save Contact**. They appear
+in the People list and contact pickers only after you save them. Existing
+contacts are unaffected.
+
 ## Tests
 
 ```bash

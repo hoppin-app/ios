@@ -67,7 +67,8 @@ struct IngestAcceptedTests {
         #expect(thread.first?.isRead == false)
         #expect(pair.bob.store.hasSeenEnvelope(envelope.id))
         #expect(pair.bob.store.contact(for: pair.alice.phone) != nil,
-                "an unknown sender should become a contact")
+                "an unknown sender should have a local chat record")
+        #expect(pair.bob.store.contact(for: pair.alice.phone)?.isSaved == false)
     }
 
     @Test("a replayed envelope is accepted again but stored only once")
@@ -314,6 +315,21 @@ struct IngestRejectedTests {
             from: pair.alice, to: pair.bob, timestamp: pair.now)
         #expect(await pair.bob.service.processIncoming(envelope) == .rejected)
         #expect(pair.bob.store.thread(ConversationStore.conversationID(group: "g1")).isEmpty)
+    }
+
+    @Test("messages to a group the recipient left are rejected")
+    func groupMessageAfterLeaving() async throws {
+        let pair = try await Pair.make()
+        try pair.pinAliceOnBob()
+        pair.bob.store.upsertGroup(ChatGroup(id: "g1", name: "Trip",
+                                             members: [pair.alice.phone],
+                                             admins: [pair.alice.phone], isActive: false))
+        let envelope = try EnvelopeFactory.seal(
+            ChatPayload(kind: .groupText, text: "too late", groupID: "g1",
+                        sentAt: Int64(pair.now.timeIntervalSince1970)),
+            from: pair.alice, to: pair.bob, timestamp: pair.now)
+        #expect(await pair.bob.service.processIncoming(envelope) == .rejected)
+        #expect(pair.bob.store.thread("group:g1").isEmpty)
     }
 
     @Test("a relayed typing indicator is rejected (LAN only)")

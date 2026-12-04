@@ -121,15 +121,21 @@ private struct GroupDetailContent: View {
         .confirmationDialog("Leave \(group.name)?",
                             isPresented: $showLeaveConfirmation,
                             titleVisibility: .visible) {
-            Button("Leave Group", role: .destructive) {
+            Button("Leave and Keep History") {
                 Task {
-                    await kad.leaveGroup(groupID)
+                    await kad.leaveGroup(groupID, keepHistory: true)
+                    onClose()
+                }
+            }
+            Button("Leave and Delete History", role: .destructive) {
+                Task {
+                    await kad.leaveGroup(groupID, keepHistory: false)
                     onClose()
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("You'll stop receiving messages from this group. You can only rejoin if an admin adds you back.")
+            Text("You'll stop receiving messages from this group. Do you want to keep the chat history?")
         }
         .sheet(isPresented: $showAddMembers) {
             NavigationStack {
@@ -481,7 +487,7 @@ struct AddGroupMembersView: View {
     private var candidates: [Contact] {
         let existing = Set(group?.members ?? [])
         return store.contacts
-            .filter { !$0.isBlocked && !existing.contains($0.phone) && $0.phone != kad.myPhone }
+            .filter { $0.isSaved && !$0.isBlocked && !existing.contains($0.phone) && $0.phone != kad.myPhone }
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 

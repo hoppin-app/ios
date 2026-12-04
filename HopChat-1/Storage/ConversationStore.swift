@@ -287,6 +287,16 @@ final class ConversationStore: ObservableObject {
         persistContacts()
     }
 
+    @discardableResult
+    func savePendingContact(phone: String, name: String?) -> Contact? {
+        guard let idx = contacts.firstIndex(where: { $0.phone == phone }),
+              !contacts[idx].isSaved else { return nil }
+        if let name, !name.isEmpty { contacts[idx].name = name }
+        contacts[idx].isPendingContact = false
+        persistContacts()
+        return contacts[idx]
+    }
+
     func setProfile(phone: String, profileName: String?, avatarJPEG: Data?) {
         guard let idx = contacts.firstIndex(where: { $0.phone == phone }) else { return }
         var changed = false
@@ -640,6 +650,11 @@ final class ConversationStore: ObservableObject {
         }
         messages.removeValue(forKey: conversationID)
         unreadCounts.removeValue(forKey: conversationID)
+        if let groupID = ConversationStore.groupID(from: conversationID),
+           let index = groups.firstIndex(where: { $0.id == groupID && !$0.isActive }) {
+            groups.remove(at: index)
+            persistGroups()
+        }
         recomputeTotalUnread()
         enqueue(.delete, to: threadURL(conversationID))
     }
@@ -663,6 +678,7 @@ final class ConversationStore: ObservableObject {
                 merged.isBlocked = merged.isBlocked || old.isBlocked
                 merged.translateLanguage = merged.translateLanguage ?? old.translateLanguage
                 merged.isArchived = merged.isArchived ?? old.isArchived
+                merged.isPendingContact = !merged.isSaved && !old.isSaved
                 merged.addedAt = min(merged.addedAt, old.addedAt)
                 contacts[newIdx] = merged
             } else {
