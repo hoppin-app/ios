@@ -22,7 +22,7 @@ struct ContactAddView: View {
 
     var prefill: ContactPrefill? = nil
 
-    private var kad = KademliaService.shared
+    private let kad = KademliaService.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var rawPhone = ""
@@ -105,13 +105,11 @@ struct ContactAddView: View {
                 if let prefill, rawPhone.isEmpty {
                     rawPhone = prefill.phone
                     name = prefill.name
-                } else if rawPhone.isEmpty {
-                    focus = .phone
                 }
             }
             .task {
                 guard prefill == nil else {return }
-                try? await Task.sleep(for: .nanoseconds(350))
+                try? await Task.sleep(for: .milliseconds(250))
                 focus = .phone
             }
             .onChange(of: rawPhone) { _, new in
