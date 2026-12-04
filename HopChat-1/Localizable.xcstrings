@@ -8389,6 +8389,23 @@
         }
       }
     },
+    "This number is already in your contacts." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This number is already in your contacts."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este número já está nos seus contactos."
+          }
+        }
+      }
+    },
     "This version of hoppin isn't set up to reach its server. Update the app." : {
       "localizations" : {
         "en" : {
