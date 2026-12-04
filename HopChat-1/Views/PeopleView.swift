@@ -189,21 +189,12 @@ struct PeopleView: View {
                     .accessibilityLabel(Text("More"))
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button {
-                            prefill = nil
-                            showAddByNumber = true
-                        } label: {
-                            Label("Enter a Number", systemImage: "keyboard")
-                        }
-                        Button {
-                            showImportPicker = true
-                        } label: {
-                            Label("Import from Contacts", systemImage: "person.crop.circle.badge.plus")
-                        }
+                    Button {
+                        prefill = nil
+                        showAddByNumber = true
                     } label: {
-                        Image(systemName: "plus")
-                            .frame(minWidth: 44, minHeight: 44)
+                    Image(systemName: "plus")
+                        .frame(minWidth: 44, minHeight: 44)
                     }
                     .accessibilityLabel(Text("Add contact"))
                 }

@@ -15,11 +15,14 @@ nonisolated struct ContactPrefill: Identifiable, Hashable {
     let name: String
 }
 
+/// Laid out like a contact's own card (`ContactDetailSheet`): the big
+/// two-line name with a live avatar on the right, the number in a card,
+/// quick ways to fill it in, and the black Add button within thumb reach.
 struct ContactAddView: View {
 
     var prefill: ContactPrefill? = nil
 
-    @StateObject private var kad = KademliaService.shared
+    private let kad = KademliaService.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var rawPhone = ""
@@ -28,96 +31,110 @@ struct ContactAddView: View {
     @State private var errorMessage: String?
     @State private var notOnhoppin = false
     @State private var addedName: String?
+    @State private var showPicker = false
+    @State private var pickedContact: ImportedContact?
+    @FocusState private var focus: Field?
+
+    private enum Field { case phone, name }
 
     private var normalized: String? { PhoneNumber.normalize(rawPhone) }
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var hasTypedPhone: Bool { !rawPhone.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private var nameParts: (first: String, rest: String) {
+        guard !trimmedName.isEmpty else {
+            return (String(localized: "New"), String(localized: "contact"))
+        }
+        let words = trimmedName.split(separator: " ", maxSplits: 1).map(String.init)
+        return (words.first ?? trimmedName, words.count > 1 ? words[1] : "")
+    }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("Phone number", text: $rawPhone)
-                        .keyboardType(.numbersAndPunctuation)
-                        .textContentType(.telephoneNumber)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .onChange(of: rawPhone) { _, new in
-                            let clean = PhoneNumber.sanitizeInput(new)
-                            if clean != new { rawPhone = clean }
-                        }
-                        .frame(minHeight: 44)
-                        .accessibilityLabel(Text("Phone number"))
-                    TextField("Name (optional)", text: $name)
-                        .textContentType(.name)
-                        .frame(minHeight: 44)
-                        .accessibilityLabel(Text("Name, optional"))
-                } header: {
-                    Text("Contact")
-                } footer: {
-                    if let normalized {
-                        Text("Will be added as \(normalized)")
-                            .accessibilityLabel(Text("Will be added as \(spacedDigits(normalized))"))
-                    } else if !rawPhone.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Text("That doesn't look like a valid phone number. Include the country code, for example +351 912 345 678.")
-                            .foregroundStyle(.red)
+            VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    hero
+                    phoneCard
+                    nameCard
+                    if notOnhoppin {
+                        inviteCard
                     } else {
-                        Text("Include the country code, for example +351 912 345 678.")
+                        quickFill
                     }
-                }
-
-                if notOnhoppin {
-                    Section {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("They're not on hoppin yet", systemImage: "person.crop.circle.badge.questionmark")
-                                .font(.headline)
-                            Text("Send them an invite and try again once they've joined.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            ShareLink(item: AppConfig.inviteURL) {
-                                Label("Invite them", systemImage: "square.and.arrow.up")
-                                    .frame(minHeight: 44)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-
-                if let errorMessage {
-                    Section {
+                    if let errorMessage {
                         Text(errorMessage)
+                            .font(.footnote)
                             .foregroundStyle(.red)
+                            .padding(.horizontal, 4)
                     }
+                    Label("Only you see this name. Messages are end-to-end encrypted.", systemImage: "lock.fill")
+                        .font(.footnote)
+                        .foregroundStyle(Palette.muted)
+                        .padding(.horizontal, 4)
+                        .padding(.top, 4)
                 }
-
-                Section {
-                    Button {
-                        Task { await add() }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if isAdding {
-                                ProgressView()
-                            } else {
-                                Text("Add Contact")
-                            }
-                            Spacer()
-                        }
-                        .frame(minHeight: 44)
-                    }
-                    .disabled(normalized == nil || isAdding)
-                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
+                .compositingGroup()
             }
+            .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+
+                // Below the content, not floating over it, and pinned to the
+                // bottom of the page: the keyboard covers it rather than
+                // pushing it up over the text.
+                addButton
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .appBackground()
-            .navigationTitle("Add Contact")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                }
+                // The number pad has no return key, and the Add button sits
+                // under the keyboard, so give a way to put it away.
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { focus = nil }
+                        .fontWeight(.semibold)
                 }
             }
             .onAppear {
                 if let prefill, rawPhone.isEmpty {
                     rawPhone = prefill.phone
                     name = prefill.name
+                }
+            }
+            .task {
+                guard prefill == nil else {return }
+                try? await Task.sleep(for: .milliseconds(250))
+                focus = .phone
+            }
+            .onChange(of: rawPhone) { _, new in
+                let clean = PhoneNumber.sanitizeInput(new)
+                if clean != new { rawPhone = clean }
+                notOnhoppin = false
+                errorMessage = nil
+            }
+            .sheet(isPresented: $showPicker) {
+                ContactPickerView { picked in
+                    showPicker = false
+                    guard let picked else { return }
+                    if picked.numbers.count == 1 {
+                        fill(phone: picked.numbers[0], name: picked.name)
+                    } else if picked.numbers.count > 1 {
+                        pickedContact = picked
+                    }
+                }
+                .ignoresSafeArea()
+            }
+            .sheet(item: $pickedContact) { picked in
+                ContactNumberChooser(contact: picked) { number in
+                    pickedContact = nil
+                    guard let number else { return }
+                    fill(phone: number, name: picked.name)
                 }
             }
             .alert("Contact added",
@@ -133,14 +150,203 @@ struct ContactAddView: View {
         }
     }
 
+    // MARK: Hero
+
+    private var hero: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(nameParts.first)
+                    .font(.system(size: 40, weight: .bold))
+                    .tracking(-1)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                if !nameParts.rest.isEmpty {
+                    Text(nameParts.rest)
+                        .font(.system(size: 40, weight: .bold))
+                        .tracking(-1)
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                }
+            }
+            .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            // Fills in with their initials as you type the name.
+            Circle().fill(Palette.canvas)
+                .overlay(Circle().fill(Palette.ink.opacity(0.08)))
+                .overlay {
+                    if trimmedName.isEmpty {
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(Palette.muted)
+                    } else {
+                        Text(AvatarView.initials(for: trimmedName))
+                            .font(.system(size: 26, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+                .frame(width: 72, height: 72)
+                .shadow(color: Palette.shadow, radius: 12, y: 6)
+                .accessibilityHidden(true)
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .animation(.snappy, value: trimmedName.isEmpty)
+    }
+
+    // MARK: Fields
+
+    private var phoneCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Phone number").font(.caption).foregroundStyle(Palette.muted)
+                TextField("+351 912 345 678", text: $rawPhone)
+                    .font(.title3.monospacedDigit())
+                    .keyboardType(.phonePad)
+                    .textContentType(.telephoneNumber)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($focus, equals: .phone)
+                    .frame(minHeight: 32)
+                    .accessibilityLabel(Text("Phone number"))
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hopCard(20)
+            .contentShape(Rectangle())
+            .onTapGesture { focus = .phone }
+
+            phoneStatus
+                .font(.footnote)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    @ViewBuilder private var phoneStatus: some View {
+        if let normalized {
+            Label("Will be added as \(normalized)", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .accessibilityLabel(Text("Will be added as \(spacedDigits(normalized))"))
+        } else if hasTypedPhone {
+            Text("That doesn't look like a valid phone number. Include the country code, for example +351 912 345 678.")
+                .foregroundStyle(.red)
+        } else {
+            Text("Include the country code, for example +351 912 345 678.")
+                .foregroundStyle(Palette.muted)
+        }
+    }
+
+    private var nameCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Name · optional").font(.caption).foregroundStyle(Palette.muted)
+            TextField("How you'll see them", text: $name)
+                .font(.body)
+                .textContentType(.name)
+                .textInputAutocapitalization(.words)
+                .focused($focus, equals: .name)
+                .submitLabel(.done)
+                .onSubmit { if normalized != nil { Task { await add() } } }
+                .frame(minHeight: 32)
+                .accessibilityLabel(Text("Name, optional"))
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hopCard(20)
+        .contentShape(Rectangle())
+        .onTapGesture { focus = .name }
+    }
+
+    // MARK: Quick fill
+
+    private var quickFill: some View {
+        HStack(spacing: 12) {
+            Button { showPicker = true } label: {
+                smallTile(String(localized: "From Contacts"), symbol: "person.crop.circle.badge.plus")
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.top, 4)
+    }
+
+    private func smallTile(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+            Text(title).font(.subheadline.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(Palette.ink)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, minHeight: 49)
+        .hopCard(18)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    // MARK: Not on hoppin
+
+    private var inviteCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("They're not on hoppin yet", systemImage: "person.crop.circle.badge.questionmark")
+                .font(.headline)
+            Text("Send them an invite and try again once they've joined.")
+                .font(.subheadline)
+                .foregroundStyle(Palette.muted)
+            ShareLink(item: AppConfig.inviteURL) {
+                Label("Invite them", systemImage: "square.and.arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.onInk)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Palette.inkFill, in: Capsule())
+            }
+            .padding(.top, 4)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hopCard(24)
+        .padding(.top, 4)
+    }
+
+    // MARK: Add
+
+    private var addButton: some View {
+        Button {
+            Task { await add() }
+        } label: {
+            Group {
+                if isAdding {
+                    ProgressView().tint(Palette.onInk)
+                } else {
+                    Text(notOnhoppin ? "Try Again" : "Add Contact")
+                }
+            }
+            .font(.headline)
+            .foregroundStyle(Palette.onInk)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(Palette.inkFill, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(normalized == nil || isAdding)
+        .opacity(normalized == nil ? 0.35 : 1)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+    }
+
+    // MARK: Actions
+
+    private func fill(phone: String, name picked: String) {
+        rawPhone = PhoneNumber.sanitizeInput(phone)
+        if trimmedName.isEmpty { name = picked }
+    }
+
     private func add() async {
         guard let phone = normalized else { return }
+        focus = nil
         isAdding = true
         errorMessage = nil
         notOnhoppin = false
         defer { isAdding = false }
 
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let contact = try await kad.addContact(phone: phone,
                                                    name: trimmedName.isEmpty ? nil : trimmedName)
