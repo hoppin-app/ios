@@ -77,118 +77,66 @@ nonisolated enum SelfProfilePhoto {
     }
 }
 
+/// Your own card, laid out like a contact's (`ContactDetailSheet`): the big
+/// two-line name with the photo on the right, a black Change photo tile,
+/// small tiles beside it, two facts and a quiet pill at the bottom.
+///
+/// Name and photo both apply straight away; there's no Save button.
 struct SettingsProfileView: View {
 
     @StateObject private var kad = KademliaService.shared
     @AppStorage(AppConfig.Keys.displayName) private var displayName = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var editedName = ""
+    @State private var showEditName = false
+    @State private var showPicker = false
     @State private var pickedItem: PhotosPickerItem?
     @State private var avatarURL: URL?
     @State private var isBusy = false
     @State private var errorMessage: String?
-    @FocusState private var nameFocused: Bool
-    
+    @State private var revealed = false
+
     @State private var showPhoto = false
     @Namespace private var photoZoom
 
+    private var nameParts: (first: String, rest: String) {
+        let name = displayName.isEmpty ? String(localized: "Your name") : displayName
+        let words = name.split(separator: " ", maxSplits: 1).map(String.init)
+        return (words.first ?? name, words.count > 1 ? words[1] : "")
+    }
+
     var body: some View {
-        Form {
-            Group {
-                Section {
-                    VStack(spacing: 14) {
-                        Button{ showPhoto = true} label: {
-                            AvatarView(name: displayName.isEmpty ? "?" : displayName,
-                                                                      imageURL: avatarURL,
-                                                                      size: 96)
-                                       .matchedTransitionSource(id: "profile-photo", in: photoZoom)
-                                       .onTapGesture {
-                                           if avatarURL != nil {showPhoto = true}
-                                       }
-                           .accessibilityElement()
-                           .accessibilityLabel(Text("Your profile photo"))
-                           .accessibilityHint(Text("Opens the photo full screen"))
-                           .accessibilityAddTraits(.isButton)
-                           .accessibilityAction { showPhoto = true }
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(avatarURL == nil)
-                       
-                        
-                        PhotosPicker(selection: $pickedItem, matching: .images, photoLibrary: .shared()) {
-                            Text(avatarURL == nil ? "Add photo" : "Change photo")
-                                .font(.body)
-                                .frame(minWidth: 44, minHeight: 44)
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(isBusy)
-                        
-                        
-                        if avatarURL != nil {
-                            Button(role: .destructive) {
-                                removePhoto()
-                            } label: {
-                                Text("Remove photo")
-                                    .font(.body)
-                                    .frame(minWidth: 44, minHeight: 44)
-                            }
-                            .disabled(isBusy)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                }
-
-                Section {
-                    TextField("Your name", text: $editedName)
-                        .textInputAutocapitalization(.words)
-                        .autocorrectionDisabled()
-                        .focused($nameFocused)
-                        .submitLabel(.done)
-                        .onSubmit { save() }
-                        .accessibilityLabel(Text("Display name"))
-                } header: {
-                    Text("Name")
-                } footer: {
-                    Text("Your name and photo are sent, encrypted, to people in your contacts. They are never stored on the relay server.")
-                }
-
-                Section {
-                    LabeledContent {
-                        Text(kad.myPhone.isEmpty ? String(localized: "Not verified") : kad.myPhone)
-                            .foregroundStyle(kad.myPhone.isEmpty ? .secondary : .primary)
-                    } label: {
-                        Text("Phone number")
-                    }
-                    .accessibilityElement(children: .combine)
-                } header: {
-                    Text("Verified number")
-                } footer: {
-                    Text("This is the number your contacts see. Change it from Settings › Account.")
-                }
-
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                hero
+                actions.rise(1, revealed)
+                facts.rise(2, revealed)
+                footnote.rise(3, revealed)
                 if let errorMessage {
-                    Section {
-                        Text(errorMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(.red)
-                    }
+                    Text(errorMessage)
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 4)
                 }
+                changeNumber.rise(4, revealed)
             }
-            .backdropListRows()
+            .padding(.horizontal, 16)
+            .padding(.bottom, 40)
         }
+        .scrollIndicators(.hidden)
         .appBackground()
         .navigationTitle(Text("Profile"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") { save() }
-                    .disabled(isBusy || trimmedName == displayName)
-            }
-        }
         .task {
-            editedName = displayName
             avatarURL = SelfProfilePhoto.url
+            if reduceMotion { revealed = true } else { withAnimation { revealed = true } }
+        }
+        .photosPicker(isPresented: $showPicker, selection: $pickedItem,
+                      matching: .images, photoLibrary: .shared())
+        .onChange(of: pickedItem) { _, item in
+            guard let item else { return }
+            Task { await handlePicked(item) }
         }
         .fullScreenCover(isPresented: $showPhoto) {
             if let avatarURL {
@@ -196,22 +144,237 @@ struct SettingsProfileView: View {
                     .navigationTransition(.zoom(sourceID: "profile-photo", in: photoZoom))
             }
         }
-        .onChange(of: pickedItem) { _, item in
-            guard let item else { return }
-            Task { await handlePicked(item) }
+        .alert("Edit Name", isPresented: $showEditName) {
+            TextField("Your name", text: $editedName)
+                .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
+            Button("Save") { saveName() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your contacts see this name.")
         }
     }
 
-    private var trimmedName: String {
-        editedName.trimmingCharacters(in: .whitespacesAndNewlines)
+    // MARK: Hero
+
+    private var hero: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(nameParts.first)
+                    .font(.system(size: 40, weight: .bold))
+                    .tracking(-1)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .foregroundStyle(displayName.isEmpty ? Palette.muted : Palette.ink)
+                HStack(spacing: 6) {
+                    if !nameParts.rest.isEmpty {
+                        Text(nameParts.rest)
+                            .font(.system(size: 40, weight: .bold))
+                            .tracking(-1)
+                            .foregroundStyle(Palette.muted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                    }
+                    if !kad.myPhone.isEmpty {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.title3)
+                            .foregroundStyle(Palette.accent)
+                            .accessibilityLabel(Text("Verified number"))
+                    }
+                }
+                Text(kad.myPhone.isEmpty ? String(localized: "Not verified") : kad.myPhone)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(Palette.muted)
+                    .padding(.top, 6)
+                    .accessibilityLabel(Text(kad.myPhone.isEmpty ? String(localized: "Not verified")
+                                                                 : spacedDigits(kad.myPhone)))
+            }
+            .accessibilityElement(children: .combine)
+            .rise(0, revealed)
+            Spacer(minLength: 0)
+            photoMenu
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+
+    /// Tap the photo for everything you can do with it.
+    private var photoMenu: some View {
+        Menu {
+            if avatarURL != nil {
+                Button { showPhoto = true } label: { Label("View Photo", systemImage: "eye") }
+            }
+            Button { showPicker = true } label: {
+                Label(avatarURL == nil ? "Add Photo" : "Choose Photo", systemImage: "photo")
+            }
+            if avatarURL != nil {
+                Button(role: .destructive) { removePhoto() } label: {
+                    Label("Remove Photo", systemImage: "trash")
+                }
+            }
+        } label: {
+            avatarFace
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.onInk)
+                        .frame(width: 28, height: 28)
+                        .background(Palette.ink, in: Circle())
+                        .overlay(Circle().stroke(Palette.canvas, lineWidth: 2))
+                        .offset(x: 2, y: 2)
+                }
+        }
+        .disabled(isBusy)
+        .accessibilityLabel(Text("Your profile photo"))
+        .accessibilityHint(Text("Shows photo options"))
+    }
+
+    private var avatarFace: some View {
+        Group {
+            if let avatarURL {
+                CachedFileImage(url: avatarURL, maxPixel: 84 * 3)
+                    .frame(width: 84, height: 84)
+                    .clipShape(Circle())
+                    .matchedTransitionSource(id: "profile-photo", in: photoZoom)
+            } else {
+                // AvatarView's quiet look, with initials sized for a hero.
+                Circle().fill(Palette.canvas)
+                    .overlay(Circle().fill(Palette.ink.opacity(0.08)))
+                    .overlay(Text(AvatarView.initials(for: displayName.isEmpty ? "?" : displayName))
+                        .font(.system(size: 30, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Palette.muted))
+                    .frame(width: 84, height: 84)
+            }
+        }
+        .shadow(color: Palette.shadow, radius: 12, y: 6)
+    }
+
+    // MARK: Actions
+
+    private var actions: some View {
+        HStack(spacing: 12) {
+            Button { showPicker = true } label: {
+                VStack(alignment: .leading) {
+                    Image(systemName: "photo.fill").font(.title2)
+                    Spacer()
+                    Text(avatarURL == nil ? "Add photo" : "Change photo").font(.headline)
+                }
+                .foregroundStyle(Palette.onInk)
+                .padding(16)
+                .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
+                .background(Palette.inkFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+
+            if avatarURL != nil {
+                VStack(spacing: 12) {
+                    editNameButton { smallTile(String(localized: "Edit name"), symbol: "pencil") }
+
+                    Button(role: .destructive) { removePhoto() } label: {
+                        smallTile(String(localized: "Remove photo"), symbol: "trash", tint: .red)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                // Alone, Edit name is a full-height tile beside Add photo
+                // rather than a small one with a gap under it.
+                editNameButton {
+                    VStack(alignment: .leading) {
+                        Image(systemName: "pencil").font(.title2)
+                        Spacer()
+                        Text("Edit name").font(.headline)
+                    }
+                    .foregroundStyle(Palette.ink)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .hopCard(24)
+                    .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func editNameButton<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
+        Button {
+            editedName = displayName
+            showEditName = true
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func smallTile(_ title: String, symbol: String, tint: Color = Palette.ink) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+            Text(title).font(.subheadline.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, minHeight: 49)
+        .hopCard(18)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    // MARK: Facts
+
+    private var facts: some View {
+        HStack(spacing: 12) {
+            fact(symbol: "person.2.fill",
+                 title: String(localized: "Visible to"),
+                 value: String(localized: "Contacts"))
+            fact(symbol: "lock.fill",
+                 title: String(localized: "On the relay"),
+                 value: String(localized: "Never"))
+        }
+    }
+
+    private func fact(symbol: String, title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: symbol).foregroundStyle(Palette.ink).accessibilityHidden(true)
+            Text(title).font(.caption).foregroundStyle(Palette.muted)
+            Text(value).font(.headline)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hopCard(20)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var footnote: some View {
+        Text("Your name and photo are sent, encrypted, to people in your contacts. They are never stored on the relay server.")
+            .font(.footnote)
+            .foregroundStyle(Palette.muted)
+            .padding(.horizontal, 4)
+    }
+
+    // MARK: Change number
+
+    private var changeNumber: some View {
+        NavigationLink {
+            ChangeNumberView()
+        } label: {
+            Label("Change number", systemImage: "phone.arrow.up.right")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Palette.ink)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Palette.ink.opacity(0.06), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 6)
     }
 
     // MARK: - Actions
 
-    private func save() {
-        nameFocused = false
-        let name = trimmedName
-        guard name != displayName else { return }
+    private func saveName() {
+        let name = editedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != displayName else { return }
         displayName = name
         broadcast(avatar: nil)
     }
