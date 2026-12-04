@@ -53,6 +53,10 @@ struct TextRoomView: View {
     @State private var fullScreenImage: URL?
     @State private var showGroupDetail = false
     @State private var showContactDetail = false
+    @State private var showSaveContact = false
+    @State private var contactName = ""
+    @State private var saveContactError: String?
+    @State private var savingContact = false
     /// Lets the header avatar fly into the contact panel.
     @Namespace private var contactAvatar
     /// Lets a photo zoom out of its bubble into the full-screen viewer.
@@ -112,7 +116,7 @@ struct TextRoomView: View {
     }
 
     private var isSendBlocked: Bool {
-        !keyChangePhones.isEmpty || (group?.isActive == false)
+        !keyChangePhones.isEmpty || (isGroup && group?.isActive != true)
     }
 
     private var title: String {
@@ -207,6 +211,22 @@ struct TextRoomView: View {
         } message: {
             Text("Everyone in this chat will see that the message was deleted.")
         }
+        .alert("Save Contact", isPresented: $showSaveContact) {
+            TextField("Name (optional)", text: $contactName)
+            Button("Save") {
+                Task { await saveContact() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Save this person to your hoppin contacts.")
+        }
+        .alert("Couldn't add this contact.",
+               isPresented: Binding(get: { saveContactError != nil },
+                                    set: { if !$0 { saveContactError = nil } })) {
+            Button("Done") { saveContactError = nil }
+        } message: {
+            Text(saveContactError ?? "")
+        }
         .onAppear {
             NotificationService.shared.activeConversationID = conversationID
             kad.markRead(conversationID: conversationID)
@@ -216,6 +236,9 @@ struct TextRoomView: View {
             if NotificationService.shared.activeConversationID == conversationID {
                 NotificationService.shared.activeConversationID = nil
             }
+        }
+        .onChange(of: group?.id) { previous, current in
+            if previous != nil && current == nil { dismiss() }
         }
         .onChange(of: messages.count) { _, _ in
             // New mail while the thread is open counts as read.
@@ -573,6 +596,18 @@ struct TextRoomView: View {
                            tint: .secondary)
             }
         }
+        if let contact, !contact.isSaved, messages.contains(where: { !$0.isFromMe }) {
+            Button {
+                contactName = contact.profileName ?? ""
+                showSaveContact = true
+            } label: {
+                Label("Save Contact", systemImage: "person.crop.circle.badge.plus")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.horizontal, 16)
+            }
+            .disabled(savingContact)
+            .background(Palette.surface)
+        }
     }
 
     /// One of ours is a photo that has not gone anywhere yet.
@@ -608,6 +643,18 @@ struct TextRoomView: View {
     }
 
     // MARK: Actions
+
+    private func saveContact() async {
+        guard let contact else { return }
+        savingContact = true
+        defer { savingContact = false }
+        let name = contactName.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            _ = try await kad.addContact(phone: contact.phone, name: name.isEmpty ? nil : name)
+        } catch {
+            saveContactError = error.localizedDescription
+        }
+    }
 
     private func send(_ body: String) {
         guard !body.isEmpty, !isSendBlocked else { return }

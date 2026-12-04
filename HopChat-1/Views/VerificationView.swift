@@ -48,6 +48,7 @@ struct VerificationView: View {
                         onConfirm: { code in
                             try await service.confirmVerification(phone: phone, code: code)
                             await NotificationService.shared.requestPermission()
+                            await PushRegistration.shared.refresh()
                         },
                         onResend: {
                             let result = try await service.requestVerificationCode(phone: phone)

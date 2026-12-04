@@ -495,10 +495,18 @@ final class KademliaService: ObservableObject {
             throw ServiceError.invalidPhone
         }
 
-        guard !hasContact(matching: phone) else { throw ServiceError.contactAlreadyExists }
+        if matchingContact(phone)?.isSaved == true { throw ServiceError.contactAlreadyExists }
 
         let certificate = await ensureCertificate(for: phone, force: true)
-        guard !hasContact(matching: phone) else { throw ServiceError.contactAlreadyExists }
+        if let existing = matchingContact(phone) {
+            guard !existing.isSaved else { throw ServiceError.contactAlreadyExists }
+            guard certificate != nil else { throw ServiceError.notOnhoppin }
+            guard let saved = store.savePendingContact(phone: existing.phone, name: name) else {
+                throw ServiceError.unavailable
+            }
+            await announceProfileIfNeeded(to: phone)
+            return saved
+        }
         guard certificate != nil else {
             throw ServiceError.notOnhoppin
         }
@@ -511,8 +519,9 @@ final class KademliaService: ObservableObject {
         return contact
     }
 
-    private func hasContact(matching phone: String) -> Bool {
-        store.contacts.contains { PhoneNumber.normalize($0.phone) == phone }
+    private func matchingContact(_ phone: String) -> Contact? {
+        let matches = store.contacts.filter { PhoneNumber.normalize($0.phone) == phone }
+        return matches.first(where: \.isSaved) ?? matches.first
     }
 
     // MARK: - Sending
@@ -1166,6 +1175,8 @@ final class KademliaService: ObservableObject {
         case .groupText, .groupImage:
             guard let groupID = payload.groupID,
                   let group = store.group(id: groupID),
+                  group.isActive,
+                  group.members.contains(myPhone),
                   group.members.contains(sender) else {
                 Log.net.error("Group message dropped: sender is not a member")
                 return .rejected
@@ -1405,7 +1416,7 @@ final class KademliaService: ObservableObject {
 
         // Keep the v1 rule: only auto-name a contact the user never named.
         if let announced = payload.displayName, !announced.isEmpty,
-           let contact = store.contact(for: sender), contact.name == sender {
+           let contact = store.contact(for: sender), contact.isSaved, contact.name == sender {
             store.renameContact(phone: sender, newName: announced)
         }
     }
@@ -1483,7 +1494,8 @@ final class KademliaService: ObservableObject {
 
     private func ensureContactExists(_ phone: String) {
         guard store.contact(for: phone) == nil, phone != myPhone else { return }
-        store.addContact(Contact(phone: phone, name: phone, addedAt: Date()))
+        store.addContact(Contact(phone: phone, name: phone, addedAt: Date(),
+                                 isPendingContact: true))
     }
 
     // MARK: - Receipts
@@ -1693,13 +1705,17 @@ final class KademliaService: ObservableObject {
         }
     }
 
-    func leaveGroup(_ groupID: String) async {
-        guard var group = store.group(id: groupID) else { return }
+    func leaveGroup(_ groupID: String, keepHistory: Bool) async {
+        guard var group = store.group(id: groupID),
+              group.isActive, group.members.contains(myPhone) else { return }
         let others = group.members.filter { $0 != myPhone }
         group.members.removeAll { $0 == myPhone }
         group.admins.removeAll { $0 == myPhone }
         group.isActive = false
         store.upsertGroup(group)
+        if !keepHistory {
+            store.deleteConversation(ConversationStore.conversationID(group: groupID))
+        }
 
         let payload = ChatPayload(kind: .groupLeave, groupID: groupID)
         for member in others {

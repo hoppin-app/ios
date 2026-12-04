@@ -169,15 +169,21 @@ struct ChatListView: View {
             .alert("Leave group?",
                    isPresented: Binding(get: { groupToLeave != nil },
                                         set: { if !$0 { groupToLeave = nil } })) {
-                Button("Leave", role: .destructive) {
+                Button("Leave and Keep History") {
                     if let groupID = groupToLeave?.groupID {
-                        Task { await kad.leaveGroup(groupID) }
+                        Task { await kad.leaveGroup(groupID, keepHistory: true) }
+                    }
+                    groupToLeave = nil
+                }
+                Button("Leave and Delete History", role: .destructive) {
+                    if let groupID = groupToLeave?.groupID {
+                        Task { await kad.leaveGroup(groupID, keepHistory: false) }
                     }
                     groupToLeave = nil
                 }
                 Button("Cancel", role: .cancel) { groupToLeave = nil }
             } message: {
-                Text("You'll stop receiving messages from this group.")
+                Text("You'll stop receiving messages from this group. Do you want to keep the chat history?")
             }
             .onAppear {
                 NotificationService.shared.setBadge(store.totalUnreadCount)
@@ -380,7 +386,8 @@ struct ChatListView: View {
                         Label("Delete", systemImage: "trash")
                     }
 
-                    if conversation.isGroup {
+                    if let groupID = conversation.groupID,
+                       store.group(id: groupID)?.isActive == true {
                         Button {
                             groupToLeave = conversation
                         } label: {
@@ -718,7 +725,7 @@ struct NewConversationSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .onReceive(store.$contacts) { contacts in
                 available = contacts
-                    .filter { !$0.isBlocked }
+                    .filter { $0.isSaved && !$0.isBlocked }
                     .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
                 recent = available.count >= Self.recentThreshold ? recentContacts(available) : []
             }

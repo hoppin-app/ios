@@ -26,6 +26,9 @@ nonisolated struct Contact: Codable, Identifiable, Hashable, Sendable {
     var translateLanguage: String? = nil
     /// Hidden from the main chat list (local-only).
     var isArchived: Bool? = nil
+    /// Placeholder for a person who has not been explicitly saved.
+    var isPendingContact: Bool? = nil
+    var isSaved: Bool { isPendingContact != true }
 
     init(phone: String,
          name: String,
@@ -34,7 +37,8 @@ nonisolated struct Contact: Codable, Identifiable, Hashable, Sendable {
          avatarFilename: String? = nil,
          profileName: String? = nil,
          lanIP: String? = nil,
-         lanPort: UInt16? = nil) {
+         lanPort: UInt16? = nil,
+         isPendingContact: Bool = false) {
         self.phone = phone
         self.name = name
         self.addedAt = addedAt
@@ -43,6 +47,7 @@ nonisolated struct Contact: Codable, Identifiable, Hashable, Sendable {
         self.profileName = profileName
         self.lanIP = lanIP
         self.lanPort = lanPort
+        self.isPendingContact = isPendingContact
     }
 
     /// Name shown in the UI: user-given name wins, then announced profile name, then the phone.

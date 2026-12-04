@@ -95,7 +95,7 @@ struct NewGroupView: View {
         .onReceive(store.$contacts) { contacts in
             let me = kad.myPhone
             candidates = contacts
-                .filter { !$0.isBlocked && $0.phone != me }
+                .filter { $0.isSaved && !$0.isBlocked && $0.phone != me }
                 .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
         }
     }
