@@ -9,7 +9,39 @@
 
 import Testing
 import Foundation
+import CryptoKit
 @testable import HopChat_1
+
+@MainActor
+@Suite("Contact service")
+struct ContactServiceTests {
+    @Test("Adding an existing number does not rename it", arguments: [
+        ("+14155552671", "+1 (415) 555-2671", false),
+        ("+1 (415) 555-2671", "+14155552671", true)
+    ])
+    func rejectsDuplicate(storedPhone: String, enteredPhone: String, blocked: Bool) async throws {
+        let harness = try await ServiceHarness.offline(phone: "+351912345678",
+                                                       serverKey: Curve25519.Signing.PrivateKey())
+        harness.store.addContact(Contact(phone: storedPhone, name: "Original", isBlocked: blocked))
+
+        await #expect(throws: ServiceError.contactAlreadyExists) {
+            try await harness.service.addContact(phone: enteredPhone, name: "Replacement")
+        }
+        #expect(harness.store.contacts.count == 1)
+        #expect(harness.store.contacts.first?.name == "Original")
+        #expect(harness.store.contacts.first?.isBlocked == blocked)
+    }
+
+    @Test("An unknown number still requires a certificate")
+    func unknownNumber() async throws {
+        let harness = try await ServiceHarness.offline(phone: "+351912345678",
+                                                       serverKey: Curve25519.Signing.PrivateKey())
+        await #expect(throws: ServiceError.notOnhoppin) {
+            try await harness.service.addContact(phone: "+14155552671", name: "New")
+        }
+        #expect(harness.store.contacts.isEmpty)
+    }
+}
 
 // MARK: - Helpers
 

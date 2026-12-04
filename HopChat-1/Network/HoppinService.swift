@@ -51,6 +51,7 @@ nonisolated enum ServiceError: LocalizedError, Equatable {
     case notRegistered
     case invalidPhone
     case notOnhoppin
+    case contactAlreadyExists
     case blocked
     case keyChangeUnacknowledged
     case tooManyMembers
@@ -84,6 +85,8 @@ nonisolated enum ServiceError: LocalizedError, Equatable {
             return String(localized: "That doesn't look like a valid phone number.")
         case .notOnhoppin:
             return String(localized: "That number isn't on hoppin yet.")
+        case .contactAlreadyExists:
+            return String(localized: "This number is already in your contacts.")
         case .blocked:
             return String(localized: "You've blocked this contact.")
         case .keyChangeUnacknowledged:
@@ -492,16 +495,11 @@ final class KademliaService: ObservableObject {
             throw ServiceError.invalidPhone
         }
 
-        if let existing = store.contact(for: phone) {
-            if let name, !name.isEmpty, existing.name != name {
-                store.renameContact(phone: phone, newName: name)
-            }
-            _ = await ensureCertificate(for: phone, force: true)
-            await announceProfileIfNeeded(to: phone)
-            return store.contact(for: phone) ?? existing
-        }
+        guard !hasContact(matching: phone) else { throw ServiceError.contactAlreadyExists }
 
-        guard await ensureCertificate(for: phone, force: true) != nil else {
+        let certificate = await ensureCertificate(for: phone, force: true)
+        guard !hasContact(matching: phone) else { throw ServiceError.contactAlreadyExists }
+        guard certificate != nil else {
             throw ServiceError.notOnhoppin
         }
 
@@ -511,6 +509,10 @@ final class KademliaService: ObservableObject {
         store.addContact(contact)
         await announceProfileIfNeeded(to: phone)
         return contact
+    }
+
+    private func hasContact(matching phone: String) -> Bool {
+        store.contacts.contains { PhoneNumber.normalize($0.phone) == phone }
     }
 
     // MARK: - Sending

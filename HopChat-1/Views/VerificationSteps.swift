@@ -36,7 +36,7 @@ nonisolated enum VerificationErrorText {
                 return service.errorDescription ?? String(localized: "Something went wrong.")
             case .server(let message):
                 return serverText(message)
-            case .keyChangeUnacknowledged, .tooManyMembers:
+            case .keyChangeUnacknowledged, .tooManyMembers, .contactAlreadyExists:
                 return service.errorDescription ?? String(localized: "Something went wrong.")
             }
         }
