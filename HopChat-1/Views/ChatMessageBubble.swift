@@ -294,7 +294,6 @@ struct ChatMessageBubble: View {
             if !isMine { Spacer(minLength: 48) }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 2)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(accessibilityText))
     }

@@ -130,6 +130,20 @@ nonisolated final class LocalImageCache: @unchecked Sendable {
 
     private init() {
         cache.countLimit = 120
+        // Count alone let a few full-screen photos (2400 px, ~23 MB each)
+        // hold a lot of memory. Cap the decoded bytes too, and let go of
+        // everything when the system asks.
+        cache.totalCostLimit = 80 * 1024 * 1024
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
+                                               object: nil, queue: nil) { [cache] _ in
+            cache.removeAllObjects()
+        }
+    }
+
+    /// Decoded size in bytes, for the cache's cost limit.
+    private static func cost(of image: UIImage) -> Int {
+        if let cg = image.cgImage { return cg.bytesPerRow * cg.height }
+        return Int(image.size.width * image.scale * image.size.height * image.scale * 4)
     }
 
     private func key(_ url: URL, _ maxPixel: CGFloat) -> NSString {
@@ -146,7 +160,7 @@ nonisolated final class LocalImageCache: @unchecked Sendable {
             return LocalImageCache.downscale(raw, maxPixel: maxPixel)
         }.value
 
-        if let loaded { cache.setObject(loaded, forKey: cacheKey) }
+        if let loaded { cache.setObject(loaded, forKey: cacheKey, cost: Self.cost(of: loaded)) }
         return loaded
     }
 

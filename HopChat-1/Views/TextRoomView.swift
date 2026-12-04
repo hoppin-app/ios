@@ -50,7 +50,6 @@ struct TextRoomView: View {
     @StateObject private var kad = KademliaService.shared
     @ObservedObject private var trust = TrustStore.shared
 
-    @State private var draft = ""
     @State private var fullScreenImage: URL?
     @State private var showGroupDetail = false
     @State private var showContactDetail = false
@@ -62,9 +61,10 @@ struct TextRoomView: View {
 
     // Swipe right on a bubble → reply; swipe left anywhere → reveal every time.
     @State private var replyingToID: String?
-    @State private var replySwipeID: String?
-    @State private var replySwipeOffset: CGFloat = 0
-    @State private var timeReveal: CGFloat = 0
+    /// Swipe-to-reply and swipe-to-see-time. Kept in an observable object
+    /// that only the rows read: as plain state, each drag frame redrew the
+    /// whole chat.
+    @State private var swipe = MessageSwipe()
     @State private var scrollTarget: String?
     @State private var fluid = FluidScrollModel()
     /// Translated messages the user flipped back to the original text.
@@ -160,8 +160,7 @@ struct TextRoomView: View {
         VStack(spacing: 0) {
             messageList
             banners
-            ChatComposer(text: $draft,
-                         isSendBlocked: isSendBlocked,
+            ChatComposer(isSendBlocked: isSendBlocked,
                          blockedReason: blockedReason,
                          placeholder: String(localized: "Message"),
                          replyContext: replyingToID.map { replyPreview(for: $0) },
@@ -361,29 +360,13 @@ struct TextRoomView: View {
     /// bubble and fades in as it's dragged right; the time label waits just
     /// past the trailing edge and slides in as the whole row moves left.
     private func swipeableRow(for message: StoredMessage) -> some View {
-        let offset = replySwipeID == message.id ? replySwipeOffset : 0
-        let progress = min(offset / Self.replyThreshold, 1)
-
-        return ZStack(alignment: .leading) {
-            Image(systemName: "arrowshape.turn.up.left.fill")
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .padding(8)
-                .background(Color(.tertiarySystemFill), in: Circle())
-                .scaleEffect(0.6 + 0.4 * progress)
-                .opacity(progress)
-                .padding(.leading, 14)
-                .accessibilityHidden(true)
-
+        SwipeableRow(messageID: message.id,
+                     swipe: swipe,
+                     replyThreshold: Self.replyThreshold,
+                     timeRevealWidth: Self.timeRevealWidth) {
             bubble(for: message)
-                .offset(x: offset)
-        }
-        .offset(x: -timeReveal)
-        .overlay(alignment: .trailing) {
+        } time: {
             revealedTime(for: message)
-                .frame(width: Self.timeRevealWidth - 8, alignment: .leading)
-                .offset(x: Self.timeRevealWidth - timeReveal)
-                .opacity(timeReveal / Self.timeRevealWidth)
         }
         .contentShape(Rectangle())
         .gesture(HorizontalPanGesture(
@@ -418,26 +401,26 @@ struct TextRoomView: View {
             // Left: rubber-band past the reveal width.
             let pull = -x
             let width = Self.timeRevealWidth
-            timeReveal = pull <= width ? pull : width + (pull - width) * 0.15
-            replySwipeOffset = 0
+            swipe.timeReveal = pull <= width ? pull : width + (pull - width) * 0.15
+            swipe.replyOffset = 0
         } else {
-            timeReveal = 0
+            swipe.timeReveal = 0
             guard canReply(to: message) else { return }
             let damped = x <= Self.replyThreshold ? x : Self.replyThreshold + (x - Self.replyThreshold) * 0.3
             let newOffset = min(damped, Self.replyMaxOffset)
-            if replySwipeOffset < Self.replyThreshold, newOffset >= Self.replyThreshold {
+            if swipe.replyOffset < Self.replyThreshold, newOffset >= Self.replyThreshold {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
-            replySwipeID = message.id
-            replySwipeOffset = newOffset
+            swipe.replyID = message.id
+            swipe.replyOffset = newOffset
         }
     }
 
     private func dragEnded(_ x: CGFloat, on message: StoredMessage) {
-        let triggered = replySwipeID == message.id && replySwipeOffset >= Self.replyThreshold
+        let triggered = swipe.replyID == message.id && swipe.replyOffset >= Self.replyThreshold
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-            replySwipeOffset = 0
-            timeReveal = 0
+            swipe.replyOffset = 0
+            swipe.timeReveal = 0
         }
         if triggered { startReply(to: message) }
     }
@@ -626,10 +609,8 @@ struct TextRoomView: View {
 
     // MARK: Actions
 
-    private func send() {
-        let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func send(_ body: String) {
         guard !body.isEmpty, !isSendBlocked else { return }
-        draft = ""
         let replyTo = replyingToID
         replyingToID = nil
         Task { await kad.sendText(body, to: conversationID, replyingTo: replyTo) }
@@ -649,6 +630,58 @@ struct TextRoomView: View {
     private func notifyTyping() {
         guard UserDefaults.standard.bool(forKey: AppConfig.Keys.sendTypingIndicators) else { return }
         kad.userIsTyping(in: conversationID)
+    }
+}
+
+// MARK: - Swipe rows
+
+/// Where the current swipe is. Only `SwipeableRow` reads it, so a drag
+/// redraws the visible rows, not the chat screen around them.
+@Observable
+final class MessageSwipe {
+    var replyID: String?
+    var replyOffset: CGFloat = 0
+    /// How far every row has slid left to show its time.
+    var timeReveal: CGFloat = 0
+}
+
+/// A bubble plus both swipe behaviours. The reply arrow sits behind the
+/// bubble and fades in as it's dragged right; the time label waits just
+/// past the trailing edge and slides in as the whole row moves left.
+private struct SwipeableRow<Bubble: View, Time: View>: View {
+    let messageID: String
+    let swipe: MessageSwipe
+    let replyThreshold: CGFloat
+    let timeRevealWidth: CGFloat
+    @ViewBuilder let bubble: Bubble
+    @ViewBuilder let time: Time
+
+    var body: some View {
+        let offset = swipe.replyID == messageID ? swipe.replyOffset : 0
+        let progress = min(offset / replyThreshold, 1)
+        let reveal = swipe.timeReveal
+
+        ZStack(alignment: .leading) {
+            Image(systemName: "arrowshape.turn.up.left.fill")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .padding(8)
+                .background(Color(.tertiarySystemFill), in: Circle())
+                .scaleEffect(0.6 + 0.4 * progress)
+                .opacity(progress)
+                .padding(.leading, 14)
+                .accessibilityHidden(true)
+
+            bubble
+                .offset(x: offset)
+        }
+        .offset(x: -reveal)
+        .overlay(alignment: .trailing) {
+            time
+                .frame(width: timeRevealWidth - 8, alignment: .leading)
+                .offset(x: timeRevealWidth - reveal)
+                .opacity(reveal / timeRevealWidth)
+        }
     }
 }
 

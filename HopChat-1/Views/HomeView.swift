@@ -89,12 +89,15 @@ struct ChatListView: View {
     @State private var confirmBulkDelete = false
 
     var body: some View {
+        // Built once per redraw: it walks every thread, and the empty check,
+        // toolbar, menu, selection bar and list all need it.
+        let visible = visibleConversations
         NavigationStack(path: $path) {
             Group {
-                if visibleConversations.isEmpty && archivedCount == 0 && !showingArchived {
+                if visible.isEmpty && archivedCount == 0 && !showingArchived {
                     emptyState
                 } else {
-                    list
+                    list(visible)
                 }
             }
             .appBackground()
@@ -102,15 +105,15 @@ struct ChatListView: View {
             .navigationTitle(showingArchived ? Text("Archived") : Text("Chats"))
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarLeading) { leadingToolbar }
+                ToolbarItemGroup(placement: .topBarLeading) { leadingToolbar(visible) }
                 ToolbarItem(placement: .principal) { connectionBadge }
                 ToolbarItem(placement: .primaryAction) {
                     if isSelecting {
                         Button {
-                            let all = Set(visibleConversations.map(\.id))
+                            let all = Set(visible.map(\.id))
                             selection = selection == all ? [] : all
                         } label: {
-                            Text(selection.count == visibleConversations.count && !selection.isEmpty
+                            Text(selection.count == visible.count && !selection.isEmpty
                                  ? "Deselect All" : "Select All")
                         }
                     } else {
@@ -124,7 +127,7 @@ struct ChatListView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if isSelecting { selectionBar }
+                if isSelecting { selectionBar(visible) }
             }
             .alert(Text("Delete \(selection.count) chats?"), isPresented: $confirmBulkDelete) {
                 Button("Delete", role: .destructive) {
@@ -186,7 +189,7 @@ struct ChatListView: View {
     // MARK: Menu and selection
 
     @ViewBuilder
-    private var leadingToolbar: some View {
+    private func leadingToolbar(_ visible: [ConversationSummary]) -> some View {
         if isSelecting {
             Button {
                 endSelecting()
@@ -210,7 +213,7 @@ struct ChatListView: View {
                 } label: {
                     Label("Select Chats", systemImage: "checkmark.circle")
                 }
-                .disabled(visibleConversations.isEmpty)
+                .disabled(visible.isEmpty)
 
                 Button {
                     kad.markAllRead()
@@ -235,9 +238,9 @@ struct ChatListView: View {
         }
     }
 
-    private var selectionBar: some View {
+    private func selectionBar(_ visible: [ConversationSummary]) -> some View {
         let empty = selection.isEmpty
-        let hasUnread = visibleConversations.contains { selection.contains($0.id) && $0.unread > 0 }
+        let hasUnread = visible.contains { selection.contains($0.id) && $0.unread > 0 }
         return HStack {
             Button {
                 store.setArchived(!showingArchived, for: Array(selection))
@@ -327,7 +330,7 @@ struct ChatListView: View {
 
     // MARK: Rows
 
-    private var list: some View {
+    private func list(_ visible: [ConversationSummary]) -> some View {
         List {
             if !showingArchived, !isSelecting, archivedCount > 0, searchText.isEmpty {
                 archivedRow
@@ -335,14 +338,14 @@ struct ChatListView: View {
                     .listRowBackground(Color.clear)
             }
 
-            if visibleConversations.isEmpty, showingArchived {
+            if visible.isEmpty, showingArchived {
                 Text("No archived chats")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 120)
                     .listRowBackground(Color.clear)
             }
 
-            ForEach(visibleConversations) { conversation in
+            ForEach(visible) { conversation in
                 row(for: conversation)
                 .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 .listRowBackground(Color.clear)
