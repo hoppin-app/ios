@@ -163,7 +163,6 @@ struct PeopleView: View {
             }
             .listStyle(.insetGrouped)
             .appBackground()
-            .floatingTabBar()
             .navigationTitle("People")
             .searchable(text: $searchText, prompt: Text("Search contacts"))
             .toolbar {

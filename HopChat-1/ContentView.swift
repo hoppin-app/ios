@@ -9,158 +9,15 @@
 
 import SwiftUI
 
-// MARK: - Floating Tab Bar
-
-/// Floats the way the website's top bar does once it pins: a frosted capsule
-/// with a hairline edge. The selected tab sits in an ink pill, as the
-/// website's stage bar marks the road a message is on.
-///
-/// Each tab's root screen draws its own copy (so pushed screens cover it).
-/// Switching tabs is instant, with no crossfade, or two copies would show at
-/// once; the new tab's copy then slides its pill over from the tab you left,
-/// so it still looks like one bar.
-struct FloatingTabBar: View {
-    @Binding var selectedTab: Int
-    var unreadCount: Int = 0
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var selection
-    /// Where the pill is drawn; trails `selectedTab` while it slides.
-    @State private var shown: Int
-
-    /// The tab just left, kept until the next tab's bar picks it up.
-    @MainActor private static var slideFrom: Int?
-    private static let slide = Animation.spring(response: 0.3, dampingFraction: 0.72)
-
-    init(selectedTab: Binding<Int>, unreadCount: Int = 0) {
-        _selectedTab = selectedTab
-        self.unreadCount = unreadCount
-        _shown = State(initialValue: Self.slideFrom ?? selectedTab.wrappedValue)
-    }
-
-    private let items: [(icon: String, filled: String, label: String)] = [
-        ("bubble.left",  "bubble.left.fill",  String(localized: "Chats")),
-        ("person",       "person.fill",       String(localized: "People")),
-        ("gearshape",    "gearshape.fill",    String(localized: "Settings")),
-    ]
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(items.indices, id: \.self) { i in
-                tabButton(index: i)
-            }
-        }
-        .padding(4)
-        .background {
-            Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(Capsule().fill(Palette.canvas.opacity(0.72)))
-                .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
-                .shadow(color: Palette.shadow, radius: 17, x: 0, y: 12)
-        }
-        .padding(.horizontal, 28)
-        .padding(.bottom, 10)
-        .frame(maxWidth: 560)
-        // Every tab change brings a different tab's bar on screen, including
-        // one made elsewhere (a notification opening a chat), so this covers all.
-        .onAppear(perform: slideIn)
-    }
-
-    /// The bar of the tab just switched to: start the pill on the tab left
-    /// behind, then slide it home.
-    private func slideIn() {
-        guard let from = Self.slideFrom, from != selectedTab else {
-            Self.slideFrom = nil
-            shown = selectedTab
-            return
-        }
-        Self.slideFrom = nil
-        shown = from
-        Task { @MainActor in
-            withAnimation(Self.slide) { shown = selectedTab }
-        }
-    }
-
-    @ViewBuilder
-    private func tabButton(index: Int) -> some View {
-        Button {
-            guard index != selectedTab else { return }
-            // No animation on the switch itself: it would crossfade the pages,
-            // and with them two copies of this bar.
-            if !reduceMotion { Self.slideFrom = selectedTab }
-            selectedTab = index
-        } label: {
-            VStack(spacing: 4) {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: shown == index ? items[index].filled : items[index].icon)
-                        .font(.body.weight(shown == index ? .semibold : .regular))
-                        .frame(minHeight: 24)
-                        .accessibilityHidden(true)
-
-                    if index == 0, unreadCount > 0 {
-                        Text(unreadCount > 9 ? "9+" : "\(unreadCount)")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 4)
-                            .frame(minWidth: 16, minHeight: 16)
-                            .background(Palette.violet, in: Capsule())
-                            .offset(x: 11, y: -5)
-                            .accessibilityHidden(true)
-                    }
-                }
-
-                Text(items[index].label)
-                    .font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(shown == index ? Palette.onInk : Palette.muted)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.vertical, 6)
-            .background {
-                if shown == index {
-                    Capsule()
-                        .fill(Palette.inkFill)
-                        .matchedGeometryEffect(id: "selectedTab", in: selection)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(items[index].label))
-        // `Text("")` would put an empty, untranslatable key in the string
-        // catalogue; an absent value is what VoiceOver wants here anyway.
-        .accessibilityValue(index == 0 && unreadCount > 0
-                            ? Text("\(unreadCount) unread") : Text(verbatim: ""))
-        .accessibilityAddTraits(selectedTab == index ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier(["tab.chats", "tab.people", "tab.settings"][index])
-    }
-}
-
-// MARK: - Bar placement
-
-extension EnvironmentValues {
-    /// The selected tab, so each tab's root screen can draw the bar.
-    @Entry var selectedTab: Binding<Int> = .constant(0)
-}
-
-/// The floating bar belongs to a tab's root screen, so anything pushed on
-/// top covers it, the way iOS hides the system tab bar. A global
-/// "is a chat open" flag kept drifting out of sync with navigation.
-private struct FloatingTabBarInset: ViewModifier {
-    @Environment(\.selectedTab) private var selectedTab
-    @ObservedObject private var store = ConversationStore.shared
-
-    func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .bottom, spacing: 0) {
-            if store.showTabBar {
-                FloatingTabBar(selectedTab: selectedTab,
-                               unreadCount: store.totalUnreadCount)
-            }
-        }
-    }
-}
-
 extension View {
-    func floatingTabBar() -> some View { modifier(FloatingTabBarInset()) }
+    @ViewBuilder
+    func minimizeTabBarOnScroll() -> some View {
+        if #available(iOS 26, *) {
+            self.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
+        }
+    }
 }
 
 // MARK: - Content View
@@ -177,6 +34,8 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab = 0
+
+
     @State private var didStartService = false
     @State private var splashFinished = false
     @State private var splashDismissed = false
@@ -187,6 +46,7 @@ struct ContentView: View {
     private var showsSplash: Bool { !splashDismissed && !needsOnboarding }
     private var coverForPrivacy: Bool { appLock.isEnabled && scenePhase != .active }
 
+    
     var body: some View {
         ZStack {
             root
@@ -249,18 +109,32 @@ struct ContentView: View {
     // MARK: - Main tabs
 
     private var mainTabView: some View {
+        // The system tab bar (Liquid Glass on iOS 26). It shows only on each
+        // tab's first screen; each root hides it while a page is pushed.
         TabView(selection: $selectedTab) {
-            ChatListView()
-                .toolbar(.hidden, for: .tabBar)
-                .tag(0)
-            PeopleView()
-                .toolbar(.hidden, for: .tabBar)
-                .tag(1)
-            SettingsView()
-                .toolbar(.hidden, for: .tabBar)
-                .tag(2)
+            Tab("Chats", systemImage: "bubble.left", value: 0) {
+                ChatListView()
+                    .screenTint()
+            }
+            .badge(store.totalUnreadCount)
+            .accessibilityIdentifier("tab.chats")
+
+            Tab("People", systemImage: "person", value: 1) {
+                PeopleView()
+                    .screenTint()
+            }
+            .accessibilityIdentifier("tab.people")
+
+            Tab("Settings", systemImage: "gearshape", value: 2) {
+                SettingsView()
+                    .screenTint()
+            }
+            .accessibilityIdentifier("tab.settings")
         }
-        .environment(\.selectedTab, $selectedTab)
+        // Violet for the selected tab. Only a SwiftUI tint reaches the glass
+        // bar (UIKit's tintColor is ignored), so it is set here and each
+        // screen above puts its own tint back with `screenTint()`.
+        .tint(Palette.violet)
         .safeAreaInset(edge: .top, spacing: 0) {
             ConnectionBanner(state: service.connectionState)
         }
@@ -275,6 +149,19 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openChat)) { _ in
             selectedTab = 0
         }
+        .minimizeTabBarOnScroll()
+    }
+}
+
+// MARK: - Screen tint
+
+private extension View {
+    /// What the screens looked like before the tab bar's violet: ink for
+    /// buttons and links, and iOS's green for switches (a tint would make
+    /// them ink too).
+    func screenTint() -> some View {
+        tint(Color("AccentColor"))
+            .toggleStyle(SwitchToggleStyle(tint: Color(.systemGreen)))
     }
 }
 
