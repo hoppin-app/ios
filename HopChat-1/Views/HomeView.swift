@@ -101,7 +101,10 @@ struct ChatListView: View {
                 }
             }
             .appBackground()
-            .floatingTabBar()
+            // The tab bar shows only on the list: not over a chat (the composer
+            // sits there) nor in select mode (its action bar does). Set from
+            // the path so it slides back as the pop starts.
+            .toolbar(path.isEmpty && !isSelecting ? .visible : .hidden, for: .tabBar)
             .navigationTitle(showingArchived ? Text("Archived") : Text("Chats"))
             .navigationBarTitleDisplayMode(.large)
             .toolbar {

@@ -38,6 +38,14 @@ nonisolated enum TranslateLanguage {
     }
 }
 
+/// The pages Settings pushes. Value links put them on the path, so the
+/// root knows when it's covered and can hide the tab bar.
+enum SettingsPage: Hashable {
+    case profile, privacy, notifications, mesh
+    case background, bubbleColor, language
+    case changeNumber, deleteAccount, developer
+}
+
 struct SettingsView: View {
 
     @StateObject private var kad = KademliaService.shared
@@ -47,6 +55,7 @@ struct SettingsView: View {
     @AppStorage(AppConfig.Keys.animatedBackground) private var animatedBackground = true
     @AppStorage(AppConfig.Keys.backgroundTheme) private var backgroundTheme = BackgroundTheme.plain.rawValue
     @StateObject private var drawings = BackgroundDrawings.shared
+    @State private var path: [SettingsPage] = []
 
     /// The lava and the floating drawings move; a plain page on its own has
     /// nothing to animate.
@@ -55,7 +64,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Group {
                     profileSection
@@ -70,8 +79,11 @@ struct SettingsView: View {
             }
             .listStyle(.insetGrouped)
             .appBackground()
-            .floatingTabBar()
+            // The tab bar shows only here, not on the pages pushed on top.
+            // Set from the path so it slides back as the pop starts.
+            .toolbar(path.isEmpty ? .visible : .hidden, for: .tabBar)
             .navigationTitle(Text("Settings"))
+            .navigationDestination(for: SettingsPage.self, destination: page)
         }
     }
 
@@ -79,9 +91,7 @@ struct SettingsView: View {
 
     private var profileSection: some View {
         Section {
-            NavigationLink {
-                SettingsProfileView()
-            } label: {
+            NavigationLink(value: SettingsPage.profile) {
                 HStack(spacing: 14) {
                     AvatarView(name: displayNameOrFallback,
                                imageURL: SelfProfilePhoto.url,
@@ -115,21 +125,15 @@ struct SettingsView: View {
 
     private var privacySection: some View {
         Section {
-            NavigationLink {
-                SettingsPrivacyView()
-            } label: {
+            NavigationLink(value: SettingsPage.privacy) {
                 Label("Privacy & Security", systemImage: "lock.shield")
             }
 
-            NavigationLink {
-                SettingsNotificationsView()
-            } label: {
+            NavigationLink(value: SettingsPage.notifications) {
                 Label("Notifications", systemImage: "bell.badge")
             }
 
-            NavigationLink {
-                SettingsMeshView()
-            } label: {
+            NavigationLink(value: SettingsPage.mesh) {
                 Label("Bluetooth mesh", systemImage: "dot.radiowaves.left.and.right")
             }
         }
@@ -139,19 +143,13 @@ struct SettingsView: View {
 
     private var appearanceSection: some View {
         Section {
-            NavigationLink {
-                BackgroundThemeView()
-            } label: {
+            NavigationLink(value: SettingsPage.background) {
                 Label("Background", systemImage: "paintpalette")
             }
-            NavigationLink {
-                BubbleColorView()
-            } label: {
+            NavigationLink(value: SettingsPage.bubbleColor) {
                 Label("Bubble colour", systemImage: "bubble.right")
             }
-            NavigationLink {
-                SettingsLanguageView()
-            } label: {
+            NavigationLink(value: SettingsPage.language) {
                 Label("Language", systemImage: "character.bubble")
             }
             if hasMovingBackground {
@@ -190,15 +188,11 @@ struct SettingsView: View {
 
     private var accountSection: some View {
         Section {
-            NavigationLink {
-                ChangeNumberView()
-            } label: {
+            NavigationLink(value: SettingsPage.changeNumber) {
                 Label("Change phone number", systemImage: "phone.arrow.up.right")
             }
 
-            NavigationLink {
-                DeleteAccountView()
-            } label: {
+            NavigationLink(value: SettingsPage.deleteAccount) {
                 Label("Delete account", systemImage: "trash")
                     .foregroundStyle(.red)
             }
@@ -241,15 +235,36 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - Pages
+
+    @ViewBuilder
+    private func page(_ page: SettingsPage) -> some View {
+        switch page {
+        case .profile: SettingsProfileView()
+        case .privacy: SettingsPrivacyView()
+        case .notifications: SettingsNotificationsView()
+        case .mesh: SettingsMeshView()
+        case .background: BackgroundThemeView()
+        case .bubbleColor: BubbleColorView()
+        case .language: SettingsLanguageView()
+        case .changeNumber: ChangeNumberView()
+        case .deleteAccount: DeleteAccountView()
+        case .developer:
+            #if DEBUG
+            SettingsDeveloperView()
+            #else
+            EmptyView()
+            #endif
+        }
+    }
+
     // MARK: - Developer (DEBUG only)
 
     @ViewBuilder
     private var developerSection: some View {
         #if DEBUG
         Section {
-            NavigationLink {
-                SettingsDeveloperView()
-            } label: {
+            NavigationLink(value: SettingsPage.developer) {
                 Label("Developer", systemImage: "hammer")
             }
         } footer: {
