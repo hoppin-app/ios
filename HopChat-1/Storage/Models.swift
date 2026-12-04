@@ -71,6 +71,7 @@ nonisolated struct ChatGroup: Codable, Identifiable, Hashable, Sendable {
     var translateLanguage: String? = nil
     /// Hidden from the main chat list (local-only).
     var isArchived: Bool? = nil
+    var avatarFilename: String? = nil
 
     init(id: String,
          name: String,

@@ -46,8 +46,10 @@ enum ConversationNaming {
     }
 
     static func avatarURL(for conversationID: String, store: ConversationStore) -> URL? {
-        guard ConversationStore.groupID(from: conversationID) == nil,
-              let filename = store.contact(for: conversationID)?.avatarFilename else { return nil }
+        if let groupID = ConversationStore.groupID(from: conversationID) {
+            return store.group(id: groupID)?.avatarFilename.map { store.avatarURL($0) }
+        }
+        guard let filename = store.contact(for: conversationID)?.avatarFilename else { return nil }
         return store.avatarURL(filename)
     }
 
@@ -568,7 +570,7 @@ struct ChatListView: View {
         ConversationSummary(
             id: conversationID,
             title: group.name.isEmpty ? String(localized: "Group") : group.name,
-            avatarURL: nil,
+            avatarURL: group.avatarFilename.map { store.avatarURL($0) },
             isGroup: true,
             peerPhone: nil,
             groupID: group.id,
@@ -588,6 +590,7 @@ struct ChatListRow: View {
 
     let conversation: ConversationSummary
     let presence: PresenceStatus?
+    
 
     private var hasUnread: Bool { conversation.unread > 0 }
 

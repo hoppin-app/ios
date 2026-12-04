@@ -132,6 +132,26 @@ struct TextRoomView: View {
         return kad.presenceMap[conversationID]?.label
     }
 
+    /// Incoming group messages that open a run: the first from a sender
+    /// after someone else spoke or a new day began. Only these carry the
+    /// sender's name and photo; the rest of the run sits under them.
+    private var runStarts: Set<String> {
+        guard isGroup else { return [] }
+        var out: Set<String> = []
+        var previous: StoredMessage?
+        let calendar = Calendar.current
+        for message in messages {
+            let sameRun = previous.map {
+                $0.fromPhone == message.fromPhone
+                    && $0.isFromMe == message.isFromMe
+                    && calendar.isDate($0.timestamp, inSameDayAs: message.timestamp)
+            } ?? false
+            if !message.isFromMe && !sameRun { out.insert(message.id) }
+            previous = message
+        }
+        return out
+    }
+
     private var rows: [ChatRowItem] {
         var out: [ChatRowItem] = []
         var lastDay: Date?
@@ -291,12 +311,15 @@ struct TextRoomView: View {
                             emptyThread
                         }
 
+                        let runStarts = runStarts
                         ForEach(rows) { row in
                             switch row {
                             case .day(let date):
                                 DaySeparator(date: date)
                             case .message(let message):
-                                swipeableRow(for: message)
+                                swipeableRow(for: message,
+                                             startsRun: runStarts.contains(message.id))
+                                .padding(.top, senderChanges.contains(message.id) ? 10 : 0)
                                     .fluidScrollRow(fluid)
                                     .id(message.id)
                             }
@@ -359,13 +382,30 @@ struct TextRoomView: View {
         }
     }
     
+    private var senderChanges: Set<String> {
+        var out: Set<String> = []
+        var previous: StoredMessage?
+        for message in messages {
+            if let previous, previous.isFromMe != message.isFromMe
+                || previous.fromPhone != message.fromPhone {
+                out.insert(message.id)
+            }
+            previous = message
+        }
+        return out
+    }
 
-    private func bubble(for message: StoredMessage) -> some View {
-        ChatMessageBubble(
+    private func bubble(for message: StoredMessage, startsRun: Bool) -> some View {
+        let showsSender = isGroup && !message.isFromMe
+        let name = showsSender ? ConversationNaming.name(for: message.fromPhone, store: store) : nil
+        return ChatMessageBubble(
             message: message,
-            senderName: (isGroup && !message.isFromMe)
-                ? ConversationNaming.name(for: message.fromPhone, store: store)
-                : nil,
+            senderName: startsRun ? name : nil,
+            senderAccessibilityName: name,
+            leadingAvatar: !showsSender ? nil
+                : startsRun ? .photo(name: name ?? "",
+                                     url: ConversationNaming.avatarURL(forPhone: message.fromPhone, store: store))
+                : .gap,
             imageURL: message.imageFilename.map { store.imageURL($0) },
             replyPreview: message.replyToID.map { replyPreview(for: $0) },
             showsFooter: message.id == messages.last?.id,
@@ -382,12 +422,12 @@ struct TextRoomView: View {
     /// A bubble plus both swipe behaviours. The reply arrow sits behind the
     /// bubble and fades in as it's dragged right; the time label waits just
     /// past the trailing edge and slides in as the whole row moves left.
-    private func swipeableRow(for message: StoredMessage) -> some View {
+    private func swipeableRow(for message: StoredMessage, startsRun: Bool) -> some View {
         SwipeableRow(messageID: message.id,
                      swipe: swipe,
                      replyThreshold: Self.replyThreshold,
                      timeRevealWidth: Self.timeRevealWidth) {
-            bubble(for: message)
+            bubble(for: message, startsRun: startsRun)
         } time: {
             revealedTime(for: message)
         }

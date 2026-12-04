@@ -308,7 +308,7 @@ final class ConversationStore: ObservableObject {
             do {
                 let old = contacts[idx].avatarFilename
                 let filename = try media.saveAvatar(jpeg, phone: phone)
-                if old != filename {media.deleteImage(old)}
+                if old != filename { media.deleteAvatar(old) }
                 contacts[idx].avatarFilename = filename
                 changed = true
             } catch {
@@ -316,6 +316,27 @@ final class ConversationStore: ObservableObject {
             }
         }
         if changed { persistContacts() }
+    }
+    
+    /// nil removes the photo.
+    func setGroupAvatar(groupId: String, avatar: Data?) {
+        guard let idx = groups.firstIndex(where: { $0.id == groupId }) else { return }
+        let old = groups[idx].avatarFilename
+        
+        if let avatar {
+            do {
+                let filename = try media.saveAvatar(avatar, phone: "group-" + groupId)
+                if old != filename { media.deleteAvatar(old) }
+                groups[idx].avatarFilename = filename
+            } catch {
+                Log.store.error("Group avatar write failed: \(String(describing: error), privacy: .public)")
+                return
+            }
+        } else {
+            media.deleteAvatar(old)
+            groups[idx].avatarFilename = nil
+        }
+        persistGroups()
     }
 
     /// Removing a contact optionally removes the conversation *and its media* —

@@ -183,6 +183,10 @@ nonisolated struct ChatPayload: Codable, Equatable {
                   !members.isEmpty,
                   members.count <= AppConfig.maxGroupMembers,
                   groupID != nil else { return false }
+            if let b64 = avatarJPEGBase64, !b64.isEmpty {
+                guard let data = Data(base64Encoded: b64),
+                      data.count <= ChatPayload.maxAvatarBytes else { return false }
+            }
         case .groupLeave:
             guard groupID != nil else { return false }
         case .numberChange:

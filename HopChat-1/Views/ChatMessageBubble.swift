@@ -212,6 +212,19 @@ struct ChatMessageBubble: View {
     let message: StoredMessage
     /// Sender name shown above incoming bubbles in groups (nil in 1:1 chats).
     let senderName: String?
+    /// The sender's name for VoiceOver, also on bubbles that hide the label.
+    var senderAccessibilityName: String? = nil
+    /// The column left of incoming group bubbles: the sender's photo on the
+    /// first of their run, an empty gap of the same width on the rest.
+    var leadingAvatar: LeadingAvatar? = nil
+
+    enum LeadingAvatar {
+        case photo(name: String, url: URL?)
+        case gap
+    }
+
+    static let avatarSize: CGFloat = 28
+
     /// Local file URL for an image message, resolved by the parent.
     let imageURL: URL?
     /// The message this one replies to, when it is a reply.
@@ -248,46 +261,57 @@ struct ChatMessageBubble: View {
         HStack(alignment: .bottom, spacing: 0) {
             if isMine { Spacer(minLength: 48) }
 
-            VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
-                if let senderName, !isMine {
-                    Text(senderName)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 6)
+            HStack(alignment: .top, spacing: 8) {
+                if !isMine, let leadingAvatar {
+                    switch leadingAvatar {
+                    case .photo(let name, let url):
+                        AvatarView(name: name, imageURL: url, size: Self.avatarSize)
+                    case .gap:
+                        Color.clear.frame(width: Self.avatarSize, height: 1)
+                    }
                 }
 
-                VStack(alignment: .leading, spacing: 0) {
-                    if let replyPreview, !message.isDeleted {
-                        Button {
-                            onTapReply(replyPreview.messageID)
-                        } label: {
-                            ReplyQuote(preview: replyPreview, onBubble: isMine ? bubbleText : nil)
-                                .padding(8)
-                                .background(quoteFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
+                    if let senderName, !isMine {
+                        Text(senderName)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 6)
+                    }
+
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let replyPreview, !message.isDeleted {
+                            Button {
+                                onTapReply(replyPreview.messageID)
+                            } label: {
+                                ReplyQuote(preview: replyPreview, onBubble: isMine ? bubbleText : nil)
+                                    .padding(8)
+                                    .background(quoteFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(replyPreview.isMissing)
+                            .padding(.horizontal, 6)
+                            .padding(.top, 6)
+                            .padding(.bottom, isPlainImage ? 6 : 0)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(replyPreview.isMissing)
-                        .padding(.horizontal, 6)
-                        .padding(.top, 6)
-                        .padding(.bottom, isPlainImage ? 6 : 0)
+
+                        content
+                            .padding(.horizontal, isPlainImage ? 0 : 14)
+                            .padding(.vertical, isPlainImage ? 0 : 10)
+                    }
+                    .background(bubbleFill, in: BubbleShape(isFromMe: isMine))
+                    .clipShape(BubbleShape(isFromMe: isMine))
+                    .overlay {
+                        // Theirs sit on the page like the website's cards: a
+                        // surface with a hairline edge.
+                        if !isMine {
+                            BubbleShape(isFromMe: false).stroke(Palette.hairline, lineWidth: 1)
+                        }
                     }
 
-                    content
-                        .padding(.horizontal, isPlainImage ? 0 : 14)
-                        .padding(.vertical, isPlainImage ? 0 : 10)
-                }
-                .background(bubbleFill, in: BubbleShape(isFromMe: isMine))
-                .clipShape(BubbleShape(isFromMe: isMine))
-                .overlay {
-                    // Theirs sit on the page like the website's cards: a
-                    // surface with a hairline edge.
-                    if !isMine {
-                        BubbleShape(isFromMe: false).stroke(Palette.hairline, lineWidth: 1)
+                    if showsFooter || (isMine && message.status == .failed) {
+                        footer
                     }
-                }
-
-                if showsFooter || (isMine && message.status == .failed) {
-                    footer
                 }
             }
 
@@ -424,7 +448,7 @@ struct ChatMessageBubble: View {
 
     private var accessibilityText: String {
         var parts: [String] = []
-        parts.append(isMine ? String(localized: "You") : (senderName ?? String(localized: "Them")))
+        parts.append(isMine ? String(localized: "You") : (senderAccessibilityName ?? senderName ?? String(localized: "Them")))
         if message.isDeleted {
             parts.append(String(localized: "This message was deleted"))
         } else if message.kind == .image {
