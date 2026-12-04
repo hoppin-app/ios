@@ -84,7 +84,8 @@ nonisolated enum SelfProfilePhoto {
 /// Name and photo both apply straight away; there's no Save button.
 struct SettingsProfileView: View {
 
-    @StateObject private var kad = KademliaService.shared
+    private let kad = KademliaService.shared
+    @State private var myPhone = ""
     @AppStorage(AppConfig.Keys.displayName) private var displayName = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -130,8 +131,11 @@ struct SettingsProfileView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             avatarURL = SelfProfilePhoto.url
-            if reduceMotion { revealed = true } else { withAnimation { revealed = true } }
+            if reduceMotion { revealed = true; return }
+            try? await Task.sleep(for: .milliseconds(100))
+            withAnimation { revealed = true }
         }
+        .onReceive(kad.$myPhone) { myPhone = $0}
         .photosPicker(isPresented: $showPicker, selection: $pickedItem,
                       matching: .images, photoLibrary: .shared())
         .onChange(of: pickedItem) { _, item in
@@ -175,19 +179,19 @@ struct SettingsProfileView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                     }
-                    if !kad.myPhone.isEmpty {
+                    if myPhone.isEmpty {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.title3)
                             .foregroundStyle(Palette.accent)
                             .accessibilityLabel(Text("Verified number"))
                     }
                 }
-                Text(kad.myPhone.isEmpty ? String(localized: "Not verified") : kad.myPhone)
+                Text(myPhone.isEmpty ? String(localized: "Not verified") : myPhone)
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(Palette.muted)
                     .padding(.top, 6)
-                    .accessibilityLabel(Text(kad.myPhone.isEmpty ? String(localized: "Not verified")
-                                                                 : spacedDigits(kad.myPhone)))
+                    .accessibilityLabel(Text(myPhone.isEmpty ? String(localized: "Not verified")
+                                                                 : spacedDigits(myPhone)))
             }
             .accessibilityElement(children: .combine)
             .rise(0, revealed)
@@ -395,8 +399,10 @@ struct SettingsProfileView: View {
             loaded = nil
         }
 
-        guard let raw = loaded, let jpeg = SelfProfilePhoto.prepare(raw) else {
-            errorMessage = String(localized: "That photo could not be used. Try a different one.")
+        guard let raw = loaded,
+              let jpeg = await Task.detached(priority: .userInitiated, operation: {
+                  SelfProfilePhoto.prepare(raw)
+              }).value else{
             return
         }
 
