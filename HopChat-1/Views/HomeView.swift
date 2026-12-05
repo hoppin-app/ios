@@ -67,6 +67,7 @@ enum ConversationNaming {
         guard let message else { return String(localized: "No messages yet") }
         if message.isDeleted { return String(localized: "This message was deleted") }
         if message.kind == .image { return String(localized: "📷 Photo") }
+        if message.kind == .audio { return String(localized: "Voice message") }
         let body = message.translatedBody ?? message.body
         return body.isEmpty ? String(localized: "Message") : body
     }

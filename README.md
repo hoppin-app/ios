@@ -16,6 +16,16 @@ When a new person messages you, their chat offers **Save Contact**. They appear
 in the People list and contact pickers only after you save them. Existing
 contacts are unaffected.
 
+Voice messages can be recorded for up to 60 seconds in individual and group
+chats. A recording indicator shows the elapsed time; after stopping, you can
+send, discard or record again. Voice message bubbles
+show their duration and playback progress. They use the same end-to-end
+encryption as text and wait for Wi-Fi or
+mobile data when direct delivery is unavailable. Recipients need a version of
+hoppin that supports voice messages; older versions cannot receive them. The
+relay can see delivery metadata such as sender, recipient, timing and size,
+but cannot listen to the recording.
+
 ## Tests
 
 ```bash

@@ -148,7 +148,7 @@ nonisolated enum MessageRoute: String, Codable, Sendable {
 }
 
 nonisolated enum MessageKind: String, Codable, Sendable {
-    case text, image, system
+    case text, image, audio, system
 }
 
 // MARK: - Stored message
@@ -161,6 +161,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
     var kind: MessageKind
     var body: String
     var imageFilename: String?
+    var audioFilename: String?
     let timestamp: Date
     var status: MessageStatus
     let isFromMe: Bool
@@ -181,6 +182,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
          kind: MessageKind = .text,
          body: String,
          imageFilename: String? = nil,
+         audioFilename: String? = nil,
          // Relay time, the clock incoming messages are dated by, so a phone
          // whose clock is off still orders its own messages among theirs.
          timestamp: Date = ServerClock.now(),
@@ -200,6 +202,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
         self.kind = kind
         self.body = body
         self.imageFilename = imageFilename
+        self.audioFilename = audioFilename
         self.timestamp = timestamp
         self.status = status
         self.isFromMe = isFromMe
@@ -227,6 +230,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
                       kind: kind,
                       body: body,
                       imageFilename: imageFilename,
+                      audioFilename: audioFilename,
                       timestamp: timestamp,
                       status: status,
                       isFromMe: isFromMe,

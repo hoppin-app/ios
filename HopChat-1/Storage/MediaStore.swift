@@ -66,6 +66,28 @@ nonisolated struct MediaStore: Sendable {
         try? fm.removeItem(at: imageURL(filename))
     }
 
+    @discardableResult
+    func saveAudio(_ data: Data, id: String) throws -> String {
+        ensureDirectories()
+        let filename = "\(Self.sha256Hex(id)).m4a"
+        try data.write(to: mediaDirectory.appendingPathComponent(filename),
+                       options: StorageProtection.writingOptions)
+        return filename
+    }
+
+    func audioURL(_ filename: String) -> URL {
+        mediaDirectory.appendingPathComponent(filename)
+    }
+
+    func deleteAudio(_ filename: String?) {
+        guard let filename, !filename.isEmpty else { return }
+        do {
+            try fm.removeItem(at: audioURL(filename))
+        } catch {
+            Log.store.error("Could not delete audio: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     // MARK: - Avatars
 
     /// Writes an avatar JPEG named by SHA-256 of the phone; returns the filename.

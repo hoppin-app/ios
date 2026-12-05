@@ -13,6 +13,7 @@ nonisolated struct ChatPayload: Codable, Equatable {
     enum Kind: String, Codable {
         case text
         case image
+        case audio
         case deliveryReceipt
         case readReceipt
         case typing
@@ -22,6 +23,7 @@ nonisolated struct ChatPayload: Codable, Equatable {
         case groupUpdate
         case groupText
         case groupImage
+        case groupAudio
         case groupLeave
         case numberChange
         /// "You can reach me directly here" — a globally routable IPv6
@@ -34,6 +36,8 @@ nonisolated struct ChatPayload: Codable, Equatable {
     var text: String?
     /// ≤ 600 KB decoded, ≤ 1600 px long edge.
     var imageJPEGBase64: String?
+    /// AAC in an M4A container, at most 400 KiB.
+    var audioM4ABase64: String?
     /// Receipt / deleteForEveryone targets.
     var refIDs: [String]?
     var groupID: String?
@@ -62,6 +66,7 @@ nonisolated struct ChatPayload: Codable, Equatable {
     init(kind: Kind,
          text: String? = nil,
          imageJPEGBase64: String? = nil,
+         audioM4ABase64: String? = nil,
          refIDs: [String]? = nil,
          groupID: String? = nil,
          groupName: String? = nil,
@@ -79,6 +84,7 @@ nonisolated struct ChatPayload: Codable, Equatable {
         self.kind = kind
         self.text = text
         self.imageJPEGBase64 = imageJPEGBase64
+        self.audioM4ABase64 = audioM4ABase64
         self.refIDs = refIDs
         self.groupID = groupID
         self.groupName = groupName
@@ -98,7 +104,9 @@ nonisolated struct ChatPayload: Codable, Equatable {
     // MARK: - Coding
 
     func encoded() throws -> Data {
-        try JSONEncoder().encode(self)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        return try encoder.encode(self)
     }
 
     static func decode(_ data: Data) -> ChatPayload? {
@@ -132,7 +140,7 @@ nonisolated struct ChatPayload: Codable, Equatable {
         switch kind {
         // An address hint is about reaching someone over the internet, which
         // is exactly what the mesh is used in the absence of.
-        case .image, .groupImage, .typing, .addressHint: return false
+        case .image, .groupImage, .audio, .groupAudio, .typing, .addressHint: return false
         default: return true
         }
     }
@@ -140,7 +148,7 @@ nonisolated struct ChatPayload: Codable, Equatable {
     /// Kinds that result in a stored, user-visible message.
     var isStoredMessage: Bool {
         switch kind {
-        case .text, .image, .groupText, .groupImage: return true
+        case .text, .image, .audio, .groupText, .groupImage, .groupAudio: return true
         default: return false
         }
     }
@@ -149,7 +157,7 @@ nonisolated struct ChatPayload: Codable, Equatable {
     /// stored membership (contract §4).
     var isGroupPayload: Bool {
         switch kind {
-        case .groupCreate, .groupUpdate, .groupText, .groupImage, .groupLeave: return true
+        case .groupCreate, .groupUpdate, .groupText, .groupImage, .groupAudio, .groupLeave: return true
         default: return false
         }
     }
@@ -157,6 +165,7 @@ nonisolated struct ChatPayload: Codable, Equatable {
     // MARK: - Limits (contract §4)
 
     static let maxImageBytes = 600 * 1024
+    static let maxAudioBytes = 400 * 1024
     static let maxAvatarBytes = 64 * 1024
 
     /// Structural sanity check applied before a payload is acted on.
@@ -169,6 +178,11 @@ nonisolated struct ChatPayload: Codable, Equatable {
                   let data = Data(base64Encoded: b64),
                   !data.isEmpty,
                   data.count <= ChatPayload.maxImageBytes else { return false }
+        case .audio, .groupAudio:
+            guard let b64 = audioM4ABase64,
+                  let data = Data(base64Encoded: b64),
+                  !data.isEmpty,
+                  data.count <= ChatPayload.maxAudioBytes else { return false }
         case .deliveryReceipt, .readReceipt, .deleteForEveryone:
             guard let ids = refIDs, !ids.isEmpty, ids.count <= 200 else { return false }
         case .typing:

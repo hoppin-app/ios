@@ -347,6 +347,23 @@ struct RateLimitTests {
 @Suite("ChatPayload — classification and limits (§4)")
 struct ChatPayloadTests {
 
+    @Test("voice payloads enforce their size and transport classification")
+    func voicePayloads() throws {
+        let data = Data(repeating: 0xff, count: ChatPayload.maxAudioBytes)
+        let payload = ChatPayload(kind: .groupAudio, audioM4ABase64: data.base64EncodedString(), groupID: "g1")
+        #expect(payload.isWellFormed)
+        #expect(payload.isGroupPayload)
+        #expect(payload.isStoredMessage)
+        #expect(!payload.isMeshEligible)
+        #expect(try ChatPayload.decode(payload.encoded()) == payload)
+        #expect(!ChatPayload(kind: .audio).isWellFormed)
+        #expect(!ChatPayload(kind: .audio, audioM4ABase64: "").isWellFormed)
+        #expect(!ChatPayload(kind: .audio, audioM4ABase64: "invalid!").isWellFormed)
+        let oversized = Data(repeating: 0, count: ChatPayload.maxAudioBytes + 1)
+        #expect(!ChatPayload(kind: .audio, audioM4ABase64: oversized.base64EncodedString()).isWellFormed)
+        #expect(!ChatPayload(kind: .groupAudio, audioM4ABase64: "AQ==").isWellFormed)
+    }
+
     @Test("receipts and typing are transient and never stored")
     func transientKinds() {
         for kind in [ChatPayload.Kind.deliveryReceipt, .readReceipt, .typing] {
