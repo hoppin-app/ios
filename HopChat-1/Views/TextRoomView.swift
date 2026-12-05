@@ -75,6 +75,11 @@ struct TextRoomView: View {
     @State private var fluid = FluidScrollModel()
     /// Scrolled up into older messages: show the jump-to-latest button.
     @State private var isAwayFromBottom = false
+    /// The whole thread fits on screen. Short threads stay pinned to the
+    /// top; only a thread that overflows is kept scrolled to its newest end.
+    @State private var threadFits = false
+    /// No drag or fling in progress, so the list may be moved for the user.
+    @State private var isScrollIdle = true
     /// Translated messages the user flipped back to the original text.
     @State private var showingOriginal: Set<String> = []
 
@@ -86,6 +91,7 @@ struct TextRoomView: View {
     private static let replyMaxOffset: CGFloat = 80
     private static let timeRevealWidth: CGFloat = 72
     private static let bottomID = "thread-bottom"
+    private static let topID = "thread-top"
     /// How far up (in points) before the jump-to-latest button appears.
     private static let jumpButtonThreshold: CGFloat = 400
 
@@ -97,6 +103,14 @@ struct TextRoomView: View {
     }
     private var contact: Contact? {
         isGroup ? nil : store.contact(for: conversationID)
+    }
+
+    /// The person behind a 1:1 chat for the header card. Someone you never
+    /// saved may have no record, so they get an unsaved stand-in and the card
+    /// offers "Add as Contact".
+    private var cardContact: Contact? {
+        guard !isGroup else { return nil }
+        return contact ?? Contact(phone: conversationID, name: conversationID, isPendingContact: true)
     }
 
     private var messages: [StoredMessage] {
@@ -203,7 +217,7 @@ struct TextRoomView: View {
         .appBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for:.navigationBar)
-        .contactDetailBloom(contact: contact,
+        .contactDetailBloom(contact: cardContact,
                             isPresented: $showContactDetail,
                             namespace: contactAvatar)
         .fullScreenCover(item: $fullScreenImage) { url in
@@ -304,6 +318,10 @@ struct TextRoomView: View {
             ZStack(alignment: .top) {
                 ScrollView {
                     LazyVStack(spacing: 2) {
+                        Color.clear
+                            .frame(height: 0)
+                            .id(Self.topID)
+
                         if messages.isEmpty {
                             emptyThread
                         }
@@ -337,7 +355,10 @@ struct TextRoomView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
+                // Keeping the bottom in place on a size change (keyboard,
+                // banner, sheet) is right for a long thread, but it pushed a
+                // short one down and left a gap above it.
+                .defaultScrollAnchor(threadFits ? .top : .bottom, for: .sizeChanges)
                 .fluidScrollSource(fluid, enabled: !reduceMotion)
                 .scrollDismissesKeyboard(.interactively)
                 .onScrollGeometryChange(for: Bool.self) { geo in
@@ -346,6 +367,27 @@ struct TextRoomView: View {
                     return distanceFromBottom > Self.jumpButtonThreshold
                 } action: { _, away in
                     withAnimation(.snappy) { isAwayFromBottom = away }
+                }
+                .onScrollGeometryChange(for: ThreadFit.self) { geo in
+                    let visible = geo.containerSize.height - geo.contentInsets.top - geo.contentInsets.bottom
+                    return ThreadFit(fits: geo.contentSize.height <= visible + 1,
+                                     offTop: abs(geo.contentOffset.y + geo.contentInsets.top) > 1)
+                } action: { old, new in
+                    threadFits = new.fits
+                    if new.fits, new.offTop, isScrollIdle {
+                        // A short thread got pushed off the top: put it back.
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo(Self.topID, anchor: .top)
+                        }
+                    } else if old.fits, !new.fits {
+                        // Just grew past the screen (a new message): show the end.
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                        }
+                    }
+                }
+                .onScrollPhaseChange { _, phase in
+                    isScrollIdle = phase == .idle
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if isAwayFromBottom {
@@ -361,15 +403,13 @@ struct TextRoomView: View {
                 }
                 .task(id: conversationID) {
                     await Task.yield()
-                    proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                    scrollToBottom(proxy)
                     try? await Task.sleep(for: .milliseconds(150))
-                    proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                    scrollToBottom(proxy)
                 }
                 .onChange(of: messages.last?.id) { _, id in
                     guard id != nil else { return }
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        proxy.scrollTo(Self.bottomID, anchor: .bottom)
-                    }
+                    withAnimation(.easeOut(duration: 0.2)) { scrollToBottom(proxy) }
                 }
                 .onChange(of: scrollTarget) { _, id in
                     guard let id else { return }
@@ -377,7 +417,7 @@ struct TextRoomView: View {
                     scrollTarget = nil
                 }
                 .onChange(of: isTyping) { _, typing in
-                    if typing { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    if typing { scrollToBottom(proxy) }
                 }
                 .modifier(TopBar {
                     ChatHeader(title: title,
@@ -387,7 +427,7 @@ struct TextRoomView: View {
                                onTapTitle: {
                                    if isGroup {
                                        withAnimation(.contactBloom) { showGroupDetail = true }
-                                   } else if contact != nil {
+                                   } else if cardContact != nil {
                                        withAnimation(.contactBloom) { showContactDetail = true }
                                    }
                                },
@@ -398,6 +438,13 @@ struct TextRoomView: View {
         }
     }
     
+    /// Scrolls to the newest message, but only when the thread is longer than
+    /// the screen: on a short thread it would push the messages down.
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        guard !threadFits else { return }
+        proxy.scrollTo(Self.bottomID, anchor: .bottom)
+    }
+
     private func jumpToLatestButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "chevron.down")
@@ -760,6 +807,12 @@ struct TextRoomView: View {
         guard UserDefaults.standard.bool(forKey: AppConfig.Keys.sendTypingIndicators) else { return }
         kad.userIsTyping(in: conversationID)
     }
+}
+
+/// Whether the thread fits on screen, and whether it has drifted off the top.
+private struct ThreadFit: Equatable {
+    var fits: Bool
+    var offTop: Bool
 }
 
 // MARK: - Swipe rows
