@@ -15,6 +15,7 @@
 
 import SwiftUI
 import UIKit
+import AVFoundation
 import os
 
 // MARK: - Formatters
@@ -227,6 +228,7 @@ struct ChatMessageBubble: View {
 
     /// Local file URL for an image message, resolved by the parent.
     let imageURL: URL?
+    var audioURL: URL? = nil
     /// The message this one replies to, when it is a reply.
     var replyPreview: ReplyPreview? = nil
     /// Only the newest message in a thread shows its time under the bubble;
@@ -250,13 +252,24 @@ struct ChatMessageBubble: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Your bubbles' colour, from Settings › Bubble colour.
     @AppStorage(AppConfig.Keys.bubbleColor) private var bubbleHex = ""
+    @State private var playback = VoicePlayback.shared
+    @State private var audioPlayer: AVAudioPlayer?
+    @State private var audioError: String?
+    @State private var audioDurationSeconds: Int?
 
     private var isMine: Bool { message.isFromMe }
     private var bubbleText: Color { BubbleColor.textColor(from: bubbleHex) }
+    private var playbackID: VoicePlayback.MessageID {
+        VoicePlayback.MessageID(conversationID: message.conversationID, messageID: message.id)
+    }
+    private var isPlayingAudio: Bool { playback.currentID == playbackID && playback.isPlaying }
+    private var audioElapsedSeconds: Int {
+        playback.currentID == playbackID ? playback.elapsedSeconds : 0
+    }
 
     /// A photo of ours that cannot move until there is a network path.
     private var isWaitingForNetwork: Bool {
-        isMine && isOffline && message.status == .pending && message.kind == .image
+        isMine && isOffline && message.status == .pending && (message.kind == .image || message.kind == .audio)
     }
 
     var body: some View {
@@ -328,6 +341,20 @@ struct ChatMessageBubble: View {
         .accessibilityLabel(Text(accessibilityText))
         .modifier(SenderCardAction(senderName: hasAvatarPhoto ? senderAccessibilityName : nil,
                                    action: onTapAvatar))
+        .modifier(VoiceMessageAction(enabled: message.kind == .audio && !message.isDeleted,
+                                     isPlaying: isPlayingAudio, action: toggleAudio))
+        .task(id: audioURL) {
+            guard message.kind == .audio, !message.isDeleted else { return }
+            prepareAudio()
+        }
+        .onDisappear {
+            playback.stop(ifCurrent: playbackID)
+        }
+        .onChange(of: message.isDeleted) { _, deleted in
+            if deleted {
+                playback.stop(ifCurrent: playbackID)
+            }
+        }
     }
 
     /// The bubble shows the sender's tappable photo.
@@ -351,6 +378,37 @@ struct ChatMessageBubble: View {
 
         } else if message.kind == .image {
             imageContent
+
+        } else if message.kind == .audio {
+            VStack(alignment: .leading) {
+                Button(action: toggleAudio) {
+                    HStack(spacing: 10) {
+                        Image(systemName: isPlayingAudio ? "pause.fill" : "play.fill")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 36, height: 36)
+                            .background(isMine ? bubbleText.opacity(0.18) : Palette.surfaceSunken,
+                                        in: Circle())
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Voice message")
+                                .font(.body)
+                            if let duration = audioDurationSeconds {
+                                Text(verbatim: "\(VoiceDuration.format(audioElapsedSeconds)) / \(VoiceDuration.format(duration))")
+                                    .font(.caption.monospacedDigit())
+                                    .opacity(0.85)
+                            }
+                        }
+                    }
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(audioURL == nil)
+                .foregroundStyle(isMine ? bubbleText : Color.primary)
+                if let audioError {
+                    Text(audioError).font(.caption)
+                        .foregroundStyle(isMine ? bubbleText : Color.secondary)
+                }
+            }
 
         } else {
             VStack(alignment: .leading, spacing: 5) {
@@ -466,6 +524,12 @@ struct ChatMessageBubble: View {
             parts.append(String(localized: "This message was deleted"))
         } else if message.kind == .image {
             parts.append(String(localized: "Photo"))
+        } else if message.kind == .audio {
+            parts.append(String(localized: "Voice message"))
+            if let duration = audioDurationSeconds {
+                parts.append(String(localized: "Duration \(VoiceDuration.format(duration))"))
+            }
+            if let audioError { parts.append(audioError) }
         } else {
             parts.append(displayedBody)
             if message.translatedBody != nil { parts.append(String(localized: "Translated")) }
@@ -481,6 +545,55 @@ struct ChatMessageBubble: View {
         }
         if message.route == .direct { parts.append(String(localized: "Sent directly")) }
         return parts.joined(separator: ", ")
+    }
+
+    private func toggleAudio() {
+        if audioPlayer == nil { prepareAudio() }
+        guard let player = audioPlayer else { return }
+        do {
+            try playback.toggle(id: playbackID, player: player)
+            audioError = nil
+        } catch {
+            Log.ui.error("Could not play voice message: \(String(describing: error), privacy: .public)")
+            audioError = String(localized: "Couldn't play that voice message.")
+        }
+    }
+
+    private func prepareAudio() {
+        guard let audioURL else {
+            audioError = String(localized: "Voice message unavailable.")
+            return
+        }
+        do {
+            let player = try AVAudioPlayer(contentsOf: audioURL)
+            guard let duration = VoiceDuration.seconds(player.duration, roundUp: true) else {
+                throw AudioPlaybackError.invalidDuration
+            }
+            audioPlayer = player
+            audioDurationSeconds = duration
+            audioError = nil
+        } catch {
+            Log.ui.error("Could not load voice message: \(String(describing: error), privacy: .public)")
+            audioPlayer = nil
+            audioDurationSeconds = nil
+            audioError = String(localized: "Voice message unavailable.")
+        }
+    }
+
+    private enum AudioPlaybackError: Error { case invalidDuration }
+}
+
+private struct VoiceMessageAction: ViewModifier {
+    let enabled: Bool
+    let isPlaying: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.accessibilityAction(named: Text(isPlaying ? "Pause voice message" : "Play voice message"), action)
+        } else {
+            content
+        }
     }
 }
 

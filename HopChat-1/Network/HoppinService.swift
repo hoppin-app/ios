@@ -575,6 +575,44 @@ final class KademliaService: ObservableObject {
         await deliverStoredMessage(messageID: messageID, conversationID: conversationID)
     }
 
+    @discardableResult
+    func sendAudio(_ audio: Data, to conversationID: String, replyingTo replyToID: String? = nil) async -> Bool {
+        guard isRegistered else {
+            lastError = ServiceError.unavailable.errorDescription
+            return false
+        }
+        guard !audio.isEmpty, audio.count <= ChatPayload.maxAudioBytes else {
+            lastError = String(localized: "That voice message is empty or too large to send.")
+            return false
+        }
+        let messageID = UUID().uuidString
+        let filename: String
+        do {
+            filename = try store.saveAudio(audio, id: messageID)
+        } catch {
+            Log.store.error("Could not save outgoing audio: \(String(describing: error), privacy: .public)")
+            lastError = String(localized: "Couldn't save that voice message.")
+            return false
+        }
+        let message = StoredMessage(id: messageID,
+                                    conversationID: conversationID,
+                                    fromPhone: myPhone,
+                                    toPhone: recipientLabel(for: conversationID),
+                                    kind: .audio,
+                                    body: "",
+                                    audioFilename: filename,
+                                    status: .pending,
+                                    isFromMe: true,
+                                    replyToID: replyToID)
+        guard store.appendMessage(message) else {
+            store.deleteAudio(filename)
+            lastError = String(localized: "Couldn't save that voice message.")
+            return false
+        }
+        await deliverStoredMessage(messageID: messageID, conversationID: conversationID)
+        return true
+    }
+
     /// Builds the payload for a stored message and fans it out to every
     /// recipient. Status becomes `.sent` when at least one recipient accepted
     /// it; otherwise it stays `.pending` for the retry loop.
@@ -601,6 +639,28 @@ final class KademliaService: ObservableObject {
                                   imageJPEGBase64: data.base64EncodedString(),
                                   groupID: groupID,
                                   replyToID: message.replyToID)
+        case .audio:
+            guard let filename = message.audioFilename else {
+                Log.store.error("Outgoing voice message has no audio file")
+                store.updateStatus(messageID: messageID, conversationID: conversationID, to: .failed)
+                return
+            }
+            do {
+                let data = try Data(contentsOf: store.audioURL(filename))
+                payload = ChatPayload(kind: isGroup ? .groupAudio : .audio,
+                                      audioM4ABase64: data.base64EncodedString(),
+                                      groupID: groupID,
+                                      replyToID: message.replyToID)
+                guard payload.isWellFormed else {
+                    Log.store.error("Outgoing voice message is empty or too large")
+                    store.updateStatus(messageID: messageID, conversationID: conversationID, to: .failed)
+                    return
+                }
+            } catch {
+                Log.store.error("Could not read outgoing audio: \(String(describing: error), privacy: .public)")
+                store.updateStatus(messageID: messageID, conversationID: conversationID, to: .failed)
+                return
+            }
         case .system:
             return
         }
@@ -1167,12 +1227,12 @@ final class KademliaService: ObservableObject {
                        viaLAN: Bool,
                        route: MessageRoute) async -> IngestOutcome {
         switch payload.kind {
-        case .text, .image:
+        case .text, .image, .audio:
             return await receiveMessage(payload, from: sender, envelopeID: envelopeID,
                                         conversationID: ConversationStore.conversationID(peer: sender),
                                         route: route)
 
-        case .groupText, .groupImage:
+        case .groupText, .groupImage, .groupAudio:
             guard let groupID = payload.groupID,
                   let group = store.group(id: groupID),
                   group.isActive,
@@ -1230,6 +1290,7 @@ final class KademliaService: ObservableObject {
         ensureContactExists(sender)
 
         var imageFilename: String?
+        var audioFilename: String?
         var body = payload.text ?? ""
         let kind: MessageKind
 
@@ -1247,6 +1308,19 @@ final class KademliaService: ObservableObject {
                 return .retryLater
             }
             body = ""
+        } else if payload.kind == .audio || payload.kind == .groupAudio {
+            kind = .audio
+            guard let b64 = payload.audioM4ABase64, let data = Data(base64Encoded: b64) else {
+                Log.net.error("Voice message dropped: payload is not decodable")
+                return .rejected
+            }
+            do {
+                audioFilename = try store.saveAudio(data, id: envelopeID)
+            } catch {
+                Log.store.error("Could not save incoming audio: \(String(describing: error), privacy: .public)")
+                return .retryLater
+            }
+            body = ""
         } else {
             kind = .text
         }
@@ -1258,6 +1332,7 @@ final class KademliaService: ObservableObject {
                                     kind: kind,
                                     body: body,
                                     imageFilename: imageFilename,
+                                    audioFilename: audioFilename,
                                     timestamp: Date(timeIntervalSince1970: TimeInterval(payload.sentAt)),
                                     status: .delivered,
                                     isFromMe: false,
@@ -1271,7 +1346,8 @@ final class KademliaService: ObservableObject {
 
         // Notification.
         let title = store.contact(for: sender)?.name ?? sender
-        let preview = kind == .image ? String(localized: "Photo") : body
+        let preview = kind == .image ? String(localized: "Photo")
+            : kind == .audio ? String(localized: "Voice message") : body
         NotificationService.shared.postIncoming(conversationID: conversationID,
                                                 title: title,
                                                 body: preview)

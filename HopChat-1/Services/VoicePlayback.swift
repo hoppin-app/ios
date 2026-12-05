@@ -1,0 +1,100 @@
+import AVFoundation
+import Foundation
+import Observation
+
+@MainActor
+protocol VoiceAudioPlayer: AnyObject {
+    var isPlaying: Bool { get }
+    var currentTime: TimeInterval { get set }
+    func play() -> Bool
+    func pause()
+    func stop()
+}
+
+extension AVAudioPlayer: VoiceAudioPlayer {}
+
+@MainActor
+@Observable
+final class VoicePlayback {
+    struct MessageID: Hashable {
+        let conversationID: String
+        let messageID: String
+    }
+
+    static let shared = VoicePlayback()
+
+    private(set) var currentID: MessageID?
+    private(set) var isPlaying = false
+    private(set) var elapsedSeconds = 0
+
+    @ObservationIgnored private var player: (any VoiceAudioPlayer)?
+    @ObservationIgnored private var progressTask: Task<Void, Never>?
+    @ObservationIgnored private let activateSession: () throws -> Void
+
+    init(activateSession: @escaping () throws -> Void = {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .spokenAudio)
+        try session.setActive(true)
+    }) {
+        self.activateSession = activateSession
+    }
+
+    func toggle(id: MessageID, player newPlayer: any VoiceAudioPlayer) throws {
+        if currentID == id && isPlaying {
+            player?.pause()
+            if let time = player?.currentTime, let elapsed = VoiceDuration.seconds(time) {
+                elapsedSeconds = elapsed
+            }
+            isPlaying = false
+            progressTask?.cancel()
+            progressTask = nil
+            return
+        }
+
+        if currentID != id {
+            stop()
+        }
+        do {
+            try activateSession()
+            guard newPlayer.play() else { throw PlaybackError.couldNotPlay }
+        } catch {
+            stop()
+            throw error
+        }
+
+        player = newPlayer
+        currentID = id
+        isPlaying = true
+        progressTask?.cancel()
+        progressTask = Task { [weak self] in
+            while !Task.isCancelled && newPlayer.isPlaying {
+                if let elapsed = VoiceDuration.seconds(newPlayer.currentTime) {
+                    self?.elapsedSeconds = elapsed
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            guard !Task.isCancelled else { return }
+            self?.stop()
+        }
+    }
+
+    func stop(ifCurrent id: MessageID) {
+        guard currentID == id else { return }
+        stop()
+    }
+
+    private func stop() {
+        progressTask?.cancel()
+        progressTask = nil
+        player?.stop()
+        player?.currentTime = 0
+        player = nil
+        currentID = nil
+        isPlaying = false
+        elapsedSeconds = 0
+    }
+
+    enum PlaybackError: Error {
+        case couldNotPlay
+    }
+}

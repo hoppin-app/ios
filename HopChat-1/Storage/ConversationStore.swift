@@ -535,16 +535,21 @@ final class ConversationStore: ObservableObject {
               let msg = thread.first(where: { $0.id == messageID }),
               msg.fromPhone == phone else { return false }
         let filename = msg.imageFilename
+        let audioFilename = msg.audioFilename
         let changed = mutate(messageID: messageID, conversationID: conversationID) { m in
             guard !m.isDeleted else { return false }
             m.isDeleted = true
             m.body = ""
             m.translatedBody = nil
             m.imageFilename = nil
+            m.audioFilename = nil
             m.kind = .text
             return true
         }
-        if changed { media.deleteImage(filename) }
+        if changed {
+            media.deleteImage(filename)
+            media.deleteAudio(audioFilename)
+        }
         return true
     }
 
@@ -552,6 +557,7 @@ final class ConversationStore: ObservableObject {
         guard var thread = messages[conversationID],
               let idx = thread.firstIndex(where: { $0.id == messageID }) else { return }
         media.deleteImage(thread[idx].imageFilename)
+        media.deleteAudio(thread[idx].audioFilename)
         thread.remove(at: idx)
         messages[conversationID] = thread.isEmpty ? nil : thread
         refreshUnread(for: conversationID)
@@ -667,7 +673,10 @@ final class ConversationStore: ObservableObject {
 
     func deleteConversation(_ conversationID: String) {
         if let thread = messages[conversationID] {
-            for m in thread { media.deleteImage(m.imageFilename) }
+            for m in thread {
+                media.deleteImage(m.imageFilename)
+                media.deleteAudio(m.audioFilename)
+            }
         }
         messages.removeValue(forKey: conversationID)
         unreadCounts.removeValue(forKey: conversationID)
@@ -739,6 +748,18 @@ final class ConversationStore: ObservableObject {
 
     func imageURL(_ filename: String) -> URL {
         media.imageURL(filename)
+    }
+
+    func saveAudio(_ data: Data, id: String) throws -> String {
+        try media.saveAudio(data, id: id)
+    }
+
+    func audioURL(_ filename: String) -> URL {
+        media.audioURL(filename)
+    }
+
+    func deleteAudio(_ filename: String?) {
+        media.deleteAudio(filename)
     }
 
     /// Avatars live in their own directory (filename = SHA-256 of the phone).

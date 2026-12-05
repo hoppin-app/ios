@@ -58,6 +58,7 @@ struct TextRoomView: View {
     @State private var showSaveContact = false
     @State private var contactName = ""
     @State private var saveContactError: String?
+    @State private var voiceSendError: String?
     @State private var savingContact = false
     /// Lets the header avatar fly into the contact panel.
     @Namespace private var contactAvatar
@@ -198,6 +199,7 @@ struct TextRoomView: View {
                          conversationLanguage: translateLanguage,
                          onSend: send,
                          onImage: sendImage,
+                         onAudio: sendAudio,
                          onTyping: notifyTyping)
         }
         .appBackground()
@@ -243,6 +245,13 @@ struct TextRoomView: View {
             Button("Done") { saveContactError = nil }
         } message: {
             Text(saveContactError ?? "")
+        }
+        .alert("Couldn't send voice message",
+               isPresented: Binding(get: { voiceSendError != nil },
+                                    set: { if !$0 { voiceSendError = nil } })) {
+            Button("Done") { voiceSendError = nil }
+        } message: {
+            Text(voiceSendError ?? "")
         }
         .onAppear {
             NotificationService.shared.activeConversationID = conversationID
@@ -440,6 +449,7 @@ struct TextRoomView: View {
                                      url: ConversationNaming.avatarURL(forPhone: message.fromPhone, store: store))
                 : .gap,
             imageURL: message.imageFilename.map { store.imageURL($0) },
+            audioURL: message.audioFilename.map { store.audioURL($0) },
             replyPreview: message.replyToID.map { replyPreview(for: $0) },
             showsFooter: message.id == messages.last?.id,
             showsOriginal: showingOriginal.contains(message.id),
@@ -541,7 +551,9 @@ struct TextRoomView: View {
         let isImage = original.kind == .image
         return ReplyPreview(messageID: id,
                             author: author,
-                            snippet: isImage ? String(localized: "Photo") : (original.translatedBody ?? original.body),
+                            snippet: isImage ? String(localized: "Photo")
+                                : original.kind == .audio ? String(localized: "Voice message")
+                                : (original.translatedBody ?? original.body),
                             isImage: isImage,
                             isMissing: false)
     }
@@ -658,11 +670,11 @@ struct TextRoomView: View {
                 inlineNote(icon: "wifi.exclamationmark",
                            text: String(localized: "No internet: nearby members get messages now, the rest when you're back online."),
                            tint: .secondary)
-            } else if hasPendingPhoto {
+            } else if hasPendingMedia {
                 // Text can hop over the mesh; a photo cannot, so say so once
                 // here rather than leaving it sitting on "Sending".
                 inlineNote(icon: "photo.badge.exclamationmark",
-                           text: String(localized: "Photos need Wi-Fi or mobile data. They'll send when you're back online."),
+                           text: String(localized: "Photos and voice messages need Wi-Fi or mobile data. They'll send when you're back online."),
                            tint: .secondary)
             } else {
                 inlineNote(icon: "wifi.slash",
@@ -685,8 +697,8 @@ struct TextRoomView: View {
     }
 
     /// One of ours is a photo that has not gone anywhere yet.
-    private var hasPendingPhoto: Bool {
-        messages.contains { $0.isFromMe && $0.kind == .image && $0.status == .pending }
+    private var hasPendingMedia: Bool {
+        messages.contains { $0.isFromMe && ($0.kind == .image || $0.kind == .audio) && $0.status == .pending }
     }
 
     private func inlineNote(icon: String, text: String, tint: Color) -> some View {
@@ -750,6 +762,19 @@ struct TextRoomView: View {
         let replyTo = replyingToID
         replyingToID = nil
         Task { await kad.sendImage(jpeg, to: conversationID, replyingTo: replyTo) }
+    }
+
+    private func sendAudio(_ audio: Data) async -> Bool {
+        guard !isSendBlocked else { return false }
+        let replyTo = replyingToID
+        kad.lastError = nil
+        let saved = await kad.sendAudio(audio, to: conversationID, replyingTo: replyTo)
+        if saved {
+            replyingToID = nil
+        } else {
+            voiceSendError = kad.lastError ?? String(localized: "Couldn't save that voice message.")
+        }
+        return saved
     }
 
     private func retry(_ message: StoredMessage) {
