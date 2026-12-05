@@ -53,6 +53,8 @@ struct TextRoomView: View {
     @State private var fullScreenImage: URL?
     @State private var showGroupDetail = false
     @State private var showContactDetail = false
+    /// A group member whose card is open, from tapping their photo.
+    @State private var memberCard: Contact?
     @State private var showSaveContact = false
     @State private var contactName = ""
     @State private var saveContactError: String?
@@ -71,6 +73,8 @@ struct TextRoomView: View {
     @State private var swipe = MessageSwipe()
     @State private var scrollTarget: String?
     @State private var fluid = FluidScrollModel()
+    /// Scrolled up into older messages: show the jump-to-latest button.
+    @State private var isAwayFromBottom = false
     /// Translated messages the user flipped back to the original text.
     @State private var showingOriginal: Set<String> = []
 
@@ -82,6 +86,8 @@ struct TextRoomView: View {
     private static let replyMaxOffset: CGFloat = 80
     private static let timeRevealWidth: CGFloat = 72
     private static let bottomID = "thread-bottom"
+    /// How far up (in points) before the jump-to-latest button appears.
+    private static let jumpButtonThreshold: CGFloat = 400
 
     // MARK: Derived state
 
@@ -132,6 +138,26 @@ struct TextRoomView: View {
         return kad.presenceMap[conversationID]?.label
     }
 
+    /// Incoming group messages that open a run: the first from a sender
+    /// after someone else spoke or a new day began. Only these carry the
+    /// sender's name and photo; the rest of the run sits under them.
+    private var runStarts: Set<String> {
+        guard isGroup else { return [] }
+        var out: Set<String> = []
+        var previous: StoredMessage?
+        let calendar = Calendar.current
+        for message in messages {
+            let sameRun = previous.map {
+                $0.fromPhone == message.fromPhone
+                    && $0.isFromMe == message.isFromMe
+                    && calendar.isDate($0.timestamp, inSameDayAs: message.timestamp)
+            } ?? false
+            if !message.isFromMe && !sameRun { out.insert(message.id) }
+            previous = message
+        }
+        return out
+    }
+
     private var rows: [ChatRowItem] {
         var out: [ChatRowItem] = []
         var lastDay: Date?
@@ -176,17 +202,7 @@ struct TextRoomView: View {
         }
         .appBackground()
         .navigationBarTitleDisplayMode(.inline)
-        // The bar's own material paints a flat band with a hard bottom edge
-        // across the background gradient. `topEdgeBlur` does the job instead,
-        // and fades out rather than stopping.
-        //.toolbarBackground(.hidden, for: .navigationBar)
-        //.toolbar {
-        //    ToolbarItem(placement: .principal) { header }
-        //    ToolbarItem(placement: .topBarTrailing) { translateMenu }
-        //}
         .toolbar(.hidden, for:.navigationBar)
-        // Tapping the header opens the contact panel over the chat; the
-        // header avatar flies into it (see ContactDetailSheet.swift).
         .contactDetailBloom(contact: contact,
                             isPresented: $showContactDetail,
                             namespace: contactAvatar)
@@ -194,6 +210,7 @@ struct TextRoomView: View {
             FullScreenImageViewer(url: url)
                 .navigationTransition(.zoom(sourceID: url, in: photoZoom))
         }
+        .sheet(item: $memberCard) { ContactDetailSheet(contact: $0) }
         .groupDetailBloom(groupID: group?.id,
                           isPresented: $showGroupDetail,
                           namespace: contactAvatar)
@@ -291,12 +308,15 @@ struct TextRoomView: View {
                             emptyThread
                         }
 
+                        let runStarts = runStarts
                         ForEach(rows) { row in
                             switch row {
                             case .day(let date):
                                 DaySeparator(date: date)
                             case .message(let message):
-                                swipeableRow(for: message)
+                                swipeableRow(for: message,
+                                             startsRun: runStarts.contains(message.id))
+                                .padding(.top, senderChanges.contains(message.id) ? 10 : 0)
                                     .fluidScrollRow(fluid)
                                     .id(message.id)
                             }
@@ -320,6 +340,25 @@ struct TextRoomView: View {
                 .defaultScrollAnchor(.bottom, for: .sizeChanges)
                 .fluidScrollSource(fluid, enabled: !reduceMotion)
                 .scrollDismissesKeyboard(.interactively)
+                .onScrollGeometryChange(for: Bool.self) { geo in
+                    let distanceFromBottom = geo.contentSize.height + geo.contentInsets.bottom
+                        - (geo.contentOffset.y + geo.containerSize.height)
+                    return distanceFromBottom > Self.jumpButtonThreshold
+                } action: { _, away in
+                    withAnimation(.snappy) { isAwayFromBottom = away }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if isAwayFromBottom {
+                        jumpToLatestButton {
+                            withAnimation(.easeOut(duration: 0.3)) {
+                                proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                            }
+                        }
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 12)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    }
+                }
                 .task(id: conversationID) {
                     await Task.yield()
                     proxy.scrollTo(Self.bottomID, anchor: .bottom)
@@ -359,13 +398,47 @@ struct TextRoomView: View {
         }
     }
     
+    private func jumpToLatestButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+                .frame(width: 44, height: 44)
+                .background {
+                    Circle()
+                        .fill(Palette.surface)
+                        .shadow(color: Palette.shadow, radius: 10, y: 4)
+                }
+                .overlay(Circle().stroke(Palette.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Jump to latest messages"))
+    }
 
-    private func bubble(for message: StoredMessage) -> some View {
-        ChatMessageBubble(
+    private var senderChanges: Set<String> {
+        var out: Set<String> = []
+        var previous: StoredMessage?
+        for message in messages {
+            if let previous, previous.isFromMe != message.isFromMe
+                || previous.fromPhone != message.fromPhone {
+                out.insert(message.id)
+            }
+            previous = message
+        }
+        return out
+    }
+
+    private func bubble(for message: StoredMessage, startsRun: Bool) -> some View {
+        let showsSender = isGroup && !message.isFromMe
+        let name = showsSender ? ConversationNaming.name(for: message.fromPhone, store: store) : nil
+        return ChatMessageBubble(
             message: message,
-            senderName: (isGroup && !message.isFromMe)
-                ? ConversationNaming.name(for: message.fromPhone, store: store)
-                : nil,
+            senderName: startsRun ? name : nil,
+            senderAccessibilityName: name,
+            leadingAvatar: !showsSender ? nil
+                : startsRun ? .photo(name: name ?? "",
+                                     url: ConversationNaming.avatarURL(forPhone: message.fromPhone, store: store))
+                : .gap,
             imageURL: message.imageFilename.map { store.imageURL($0) },
             replyPreview: message.replyToID.map { replyPreview(for: $0) },
             showsFooter: message.id == messages.last?.id,
@@ -374,7 +447,8 @@ struct TextRoomView: View {
             onTapImage: { fullScreenImage = $0 },
             imageTransition: photoZoom,
             onRetry: { retry(message) },
-            onTapReply: { scrollTarget = $0 }
+            onTapReply: { scrollTarget = $0 },
+            onTapAvatar: { openMemberCard(message.fromPhone) }
         )
         .contextMenu { menu(for: message) }
     }
@@ -382,12 +456,12 @@ struct TextRoomView: View {
     /// A bubble plus both swipe behaviours. The reply arrow sits behind the
     /// bubble and fades in as it's dragged right; the time label waits just
     /// past the trailing edge and slides in as the whole row moves left.
-    private func swipeableRow(for message: StoredMessage) -> some View {
+    private func swipeableRow(for message: StoredMessage, startsRun: Bool) -> some View {
         SwipeableRow(messageID: message.id,
                      swipe: swipe,
                      replyThreshold: Self.replyThreshold,
                      timeRevealWidth: Self.timeRevealWidth) {
-            bubble(for: message)
+            bubble(for: message, startsRun: startsRun)
         } time: {
             revealedTime(for: message)
         }
@@ -643,6 +717,14 @@ struct TextRoomView: View {
     }
 
     // MARK: Actions
+
+    /// Opens a group member's card. Someone you never saved may have no
+    /// record at all, so they get an unsaved stand-in; the card then offers
+    /// "Add as Contact".
+    private func openMemberCard(_ phone: String) {
+        memberCard = store.contact(for: phone)
+            ?? Contact(phone: phone, name: phone, isPendingContact: true)
+    }
 
     private func saveContact() async {
         guard let contact else { return }

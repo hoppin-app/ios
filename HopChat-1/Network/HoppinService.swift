@@ -1454,6 +1454,9 @@ final class KademliaService: ObservableObject {
             }
             if let admins = payload.groupAdmins { group.admins = admins }
             store.upsertGroup(group)
+            if let b64 = payload.avatarJPEGBase64 {
+                store.setGroupAvatar(groupId: group.id, avatar: b64.isEmpty ? nil : Data(base64Encoded: b64))
+            }
 
         case .groupLeave:
             guard var group = existing, group.members.contains(sender) else { return }
@@ -1687,6 +1690,16 @@ final class KademliaService: ObservableObject {
         await broadcastGroup(group, kind: .groupUpdate,
                              to: existingMembers.filter { $0 != myPhone }.sorted())
         await broadcastGroup(group, kind: .groupCreate, to: newcomers.sorted())
+
+        // The photo goes separately, so the create stays small enough for the mesh.
+        if let filename = store.group(id: groupID)?.avatarFilename,
+           let jpeg = try? Data(contentsOf: store.avatarURL(filename)) {
+            var payload = groupPayload(group, kind: .groupUpdate)
+            payload.avatarJPEGBase64 = jpeg.base64EncodedString()
+            for phone in newcomers {
+                _ = await sendPayload(payload, to: phone, envelopeID: UUID().uuidString)
+            }
+        }
     }
 
     func removeMember(_ phone: String, from groupID: String) async throws {
@@ -1702,6 +1715,19 @@ final class KademliaService: ObservableObject {
             var payload = groupPayload(group, kind: .groupUpdate)
             payload.groupMembers = group.members
             _ = await sendPayload(payload, to: normalized, envelopeID: UUID().uuidString)
+        }
+    }
+    
+    /// Admins only. nil removes the photo for everyone.
+    func setGroupPhoto(_ jpeg: Data?, for groupID: String) async throws {
+        let group = try requireAdminGroup(groupID)
+        if let jpeg, jpeg.count > ChatPayload.maxAvatarBytes { throw ServiceError.unavailable }
+        store.setGroupAvatar(groupId: groupID, avatar: jpeg)
+        var payload = groupPayload(group, kind: .groupUpdate)
+        // "" tells members the photo was removed; nil would mean "unchanged".
+        payload.avatarJPEGBase64 = jpeg?.base64EncodedString() ?? ""
+        for member in group.members where member != myPhone {
+            _ = await sendPayload(payload, to: member, envelopeID: UUID().uuidString)
         }
     }
 
