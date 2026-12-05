@@ -244,6 +244,8 @@ struct ChatMessageBubble: View {
     var imageTransition: Namespace.ID? = nil
     var onRetry: () -> Void = {}
     var onTapReply: (String) -> Void = { _ in }
+    /// Tapped the sender's photo beside an incoming group bubble.
+    var onTapAvatar: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Your bubbles' colour, from Settings › Bubble colour.
@@ -265,7 +267,11 @@ struct ChatMessageBubble: View {
                 if !isMine, let leadingAvatar {
                     switch leadingAvatar {
                     case .photo(let name, let url):
-                        AvatarView(name: name, imageURL: url, size: Self.avatarSize)
+                        // Tapping the sender's photo opens their contact card.
+                        Button(action: onTapAvatar) {
+                            AvatarView(name: name, imageURL: url, size: Self.avatarSize)
+                        }
+                        .buttonStyle(.plain)
                     case .gap:
                         Color.clear.frame(width: Self.avatarSize, height: 1)
                     }
@@ -320,6 +326,13 @@ struct ChatMessageBubble: View {
         .padding(.horizontal, 14)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(accessibilityText))
+        .modifier(SenderCardAction(senderName: hasAvatarPhoto ? senderAccessibilityName : nil,
+                                   action: onTapAvatar))
+    }
+
+    /// The bubble shows the sender's tappable photo.
+    private var hasAvatarPhoto: Bool {
+        if !isMine, case .photo = leadingAvatar { true } else { false }
     }
 
     // MARK: Content
@@ -595,6 +608,21 @@ struct FullScreenImageViewer: View {
         case .failure(let message):
             Log.ui.error("Saving a photo failed: \(message, privacy: .public)")
             saveState = .failed(message)
+        }
+    }
+}
+
+/// The bubble is one VoiceOver element, so the avatar button inside it is
+/// unreachable; this offers the same thing as a named action.
+private struct SenderCardAction: ViewModifier {
+    let senderName: String?
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if let senderName {
+            content.accessibilityAction(named: Text("View \(senderName)"), action)
+        } else {
+            content
         }
     }
 }

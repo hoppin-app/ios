@@ -53,6 +53,8 @@ struct TextRoomView: View {
     @State private var fullScreenImage: URL?
     @State private var showGroupDetail = false
     @State private var showContactDetail = false
+    /// A group member whose card is open, from tapping their photo.
+    @State private var memberCard: Contact?
     @State private var showSaveContact = false
     @State private var contactName = ""
     @State private var saveContactError: String?
@@ -71,6 +73,8 @@ struct TextRoomView: View {
     @State private var swipe = MessageSwipe()
     @State private var scrollTarget: String?
     @State private var fluid = FluidScrollModel()
+    /// Scrolled up into older messages: show the jump-to-latest button.
+    @State private var isAwayFromBottom = false
     /// Translated messages the user flipped back to the original text.
     @State private var showingOriginal: Set<String> = []
 
@@ -82,6 +86,8 @@ struct TextRoomView: View {
     private static let replyMaxOffset: CGFloat = 80
     private static let timeRevealWidth: CGFloat = 72
     private static let bottomID = "thread-bottom"
+    /// How far up (in points) before the jump-to-latest button appears.
+    private static let jumpButtonThreshold: CGFloat = 400
 
     // MARK: Derived state
 
@@ -196,17 +202,7 @@ struct TextRoomView: View {
         }
         .appBackground()
         .navigationBarTitleDisplayMode(.inline)
-        // The bar's own material paints a flat band with a hard bottom edge
-        // across the background gradient. `topEdgeBlur` does the job instead,
-        // and fades out rather than stopping.
-        //.toolbarBackground(.hidden, for: .navigationBar)
-        //.toolbar {
-        //    ToolbarItem(placement: .principal) { header }
-        //    ToolbarItem(placement: .topBarTrailing) { translateMenu }
-        //}
         .toolbar(.hidden, for:.navigationBar)
-        // Tapping the header opens the contact panel over the chat; the
-        // header avatar flies into it (see ContactDetailSheet.swift).
         .contactDetailBloom(contact: contact,
                             isPresented: $showContactDetail,
                             namespace: contactAvatar)
@@ -214,6 +210,7 @@ struct TextRoomView: View {
             FullScreenImageViewer(url: url)
                 .navigationTransition(.zoom(sourceID: url, in: photoZoom))
         }
+        .sheet(item: $memberCard) { ContactDetailSheet(contact: $0) }
         .groupDetailBloom(groupID: group?.id,
                           isPresented: $showGroupDetail,
                           namespace: contactAvatar)
@@ -343,6 +340,25 @@ struct TextRoomView: View {
                 .defaultScrollAnchor(.bottom, for: .sizeChanges)
                 .fluidScrollSource(fluid, enabled: !reduceMotion)
                 .scrollDismissesKeyboard(.interactively)
+                .onScrollGeometryChange(for: Bool.self) { geo in
+                    let distanceFromBottom = geo.contentSize.height + geo.contentInsets.bottom
+                        - (geo.contentOffset.y + geo.containerSize.height)
+                    return distanceFromBottom > Self.jumpButtonThreshold
+                } action: { _, away in
+                    withAnimation(.snappy) { isAwayFromBottom = away }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if isAwayFromBottom {
+                        jumpToLatestButton {
+                            withAnimation(.easeOut(duration: 0.3)) {
+                                proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                            }
+                        }
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 12)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    }
+                }
                 .task(id: conversationID) {
                     await Task.yield()
                     proxy.scrollTo(Self.bottomID, anchor: .bottom)
@@ -382,6 +398,23 @@ struct TextRoomView: View {
         }
     }
     
+    private func jumpToLatestButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+                .frame(width: 44, height: 44)
+                .background {
+                    Circle()
+                        .fill(Palette.surface)
+                        .shadow(color: Palette.shadow, radius: 10, y: 4)
+                }
+                .overlay(Circle().stroke(Palette.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Jump to latest messages"))
+    }
+
     private var senderChanges: Set<String> {
         var out: Set<String> = []
         var previous: StoredMessage?
@@ -414,7 +447,8 @@ struct TextRoomView: View {
             onTapImage: { fullScreenImage = $0 },
             imageTransition: photoZoom,
             onRetry: { retry(message) },
-            onTapReply: { scrollTarget = $0 }
+            onTapReply: { scrollTarget = $0 },
+            onTapAvatar: { openMemberCard(message.fromPhone) }
         )
         .contextMenu { menu(for: message) }
     }
@@ -683,6 +717,14 @@ struct TextRoomView: View {
     }
 
     // MARK: Actions
+
+    /// Opens a group member's card. Someone you never saved may have no
+    /// record at all, so they get an unsaved stand-in; the card then offers
+    /// "Add as Contact".
+    private func openMemberCard(_ phone: String) {
+        memberCard = store.contact(for: phone)
+            ?? Contact(phone: phone, name: phone, isPendingContact: true)
+    }
 
     private func saveContact() async {
         guard let contact else { return }
