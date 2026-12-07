@@ -22,11 +22,14 @@ import UIKit
 private enum ChatRowItem: Identifiable {
     case day(Date)
     case message(StoredMessage)
+    /// Photos sent together, shown as one card stack.
+    case album([StoredMessage])
 
     var id: String {
         switch self {
-        case .day(let date):    return "day-\(Int(date.timeIntervalSince1970))"
-        case .message(let msg): return msg.id
+        case .day(let date):     return "day-\(Int(date.timeIntervalSince1970))"
+        case .message(let msg):  return msg.id
+        case .album(let photos): return photos[0].id
         }
     }
 }
@@ -73,6 +76,8 @@ struct TextRoomView: View {
     /// whole chat.
     @State private var swipe = MessageSwipe()
     @State private var scrollTarget: String?
+    /// Which card is in front of each photo stack, by the stack's row id.
+    @State private var albumFront: [String: Int] = [:]
     @State private var fluid = FluidScrollModel()
     /// Scrolled up into older messages: show the jump-to-latest button.
     @State private var isAwayFromBottom = false
@@ -177,15 +182,58 @@ struct TextRoomView: View {
         var out: [ChatRowItem] = []
         var lastDay: Date?
         let calendar = Calendar.current
+        var photos: [StoredMessage] = []
+        func flushPhotos() {
+            if photos.count > 1 {
+                out.append(.album(photos))
+            } else if let photo = photos.first {
+                out.append(.message(photo))
+            }
+            photos = []
+        }
         for message in messages {
             let day = calendar.startOfDay(for: message.timestamp)
             if lastDay != day {
+                flushPhotos()
                 out.append(.day(day))
                 lastDay = day
             }
-            out.append(.message(message))
+            if Self.canStack(message) {
+                if let last = photos.last,
+                   !Self.belongTogether(last, message) || photos.count >= Self.albumMaxPhotos {
+                    flushPhotos()
+                }
+                photos.append(message)
+            } else {
+                flushPhotos()
+                out.append(.message(message))
+            }
         }
+        flushPhotos()
         return out
+    }
+
+    /// Longest gap between photos that still counts as one batch: a batch
+    /// goes out one photo after another, seconds apart.
+    private static let albumGap: TimeInterval = 10
+    private static let albumMaxPhotos = 10
+
+    /// A plain photo, with no reply quote, can join a stack.
+    private static func canStack(_ message: StoredMessage) -> Bool {
+        message.kind == .image && !message.isDeleted
+            && message.imageFilename != nil && message.replyToID == nil
+    }
+
+    private static func belongTogether(_ a: StoredMessage, _ b: StoredMessage) -> Bool {
+        a.isFromMe == b.isFromMe && a.fromPhone == b.fromPhone
+            && b.timestamp.timeIntervalSince(a.timestamp) <= albumGap
+    }
+
+    private func albumID(containing messageID: String) -> String? {
+        for case .album(let photos) in rows where photos.contains(where: { $0.id == messageID }) {
+            return photos[0].id
+        }
+        return nil
     }
 
     /// Reachable directly on the local network right now.
@@ -350,6 +398,12 @@ struct TextRoomView: View {
                                 .padding(.top, senderChanges.contains(message.id) ? 10 : 0)
                                     .fluidScrollRow(fluid)
                                     .id(message.id)
+                            case .album(let photos):
+                                albumRow(for: photos,
+                                         startsRun: runStarts.contains(photos[0].id))
+                                .padding(.top, senderChanges.contains(photos[0].id) ? 10 : 0)
+                                    .fluidScrollRow(fluid)
+                                    .id(row.id)
                             }
                         }
 
@@ -440,7 +494,9 @@ struct TextRoomView: View {
                 }
                 .onChange(of: scrollTarget) { _, id in
                     guard let id else { return }
-                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                    // A photo inside a stack scrolls to the stack.
+                    let rowID = albumID(containing: id) ?? id
+                    withAnimation { proxy.scrollTo(rowID, anchor: .center) }
                     scrollTarget = nil
                 }
                 .onChange(of: isTyping) { _, typing in
@@ -502,7 +558,8 @@ struct TextRoomView: View {
         return out
     }
 
-    private func bubble(for message: StoredMessage, startsRun: Bool) -> some View {
+    private func bubble(for message: StoredMessage, startsRun: Bool,
+                        album: PhotoAlbum? = nil, showsFooter: Bool? = nil) -> some View {
         let showsSender = isGroup && !message.isFromMe
         let name = showsSender ? ConversationNaming.name(for: message.fromPhone, store: store) : nil
         return ChatMessageBubble(
@@ -516,14 +573,15 @@ struct TextRoomView: View {
             imageURL: message.imageFilename.map { store.imageURL($0) },
             audioURL: message.audioFilename.map { store.audioURL($0) },
             replyPreview: message.replyToID.map { replyPreview(for: $0) },
-            showsFooter: message.id == messages.last?.id,
+            showsFooter: showsFooter ?? (message.id == messages.last?.id),
             showsOriginal: showingOriginal.contains(message.id),
             isOffline: kad.connectionState != .online,
             onTapImage: { fullScreenImage = $0 },
             imageTransition: photoZoom,
             onRetry: { retry(message) },
             onTapReply: { scrollTarget = $0 },
-            onTapAvatar: { openMemberCard(message.fromPhone) }
+            onTapAvatar: { openMemberCard(message.fromPhone) },
+            album: album
         )
         .contextMenu { menu(for: message) }
     }
@@ -546,6 +604,24 @@ struct TextRoomView: View {
             onEnd: { dragEnded($0, on: message) }
         ))
         .accessibilityAction(named: Text("Reply")) { startReply(to: message) }
+    }
+
+    /// A stack of photos sent together. The stack takes horizontal swipes
+    /// itself, so the row has no swipe-to-reply; Reply and the rest act on
+    /// the card in front, from the context menu.
+    private func albumRow(for photos: [StoredMessage], startsRun: Bool) -> some View {
+        let id = photos[0].id
+        let frontBinding = Binding<Int>(
+            get: { min(albumFront[id] ?? 0, photos.count - 1) },
+            set: { albumFront[id] = $0 }
+        )
+        let front = photos[frontBinding.wrappedValue]
+        let album = PhotoAlbum(urls: photos.compactMap { $0.imageFilename.map { store.imageURL($0) } },
+                               front: frontBinding)
+        return bubble(for: front, startsRun: startsRun,
+                      album: album,
+                      showsFooter: photos.contains { $0.id == messages.last?.id })
+            .accessibilityAction(named: Text("Reply")) { startReply(to: front) }
     }
 
     private func revealedTime(for message: StoredMessage) -> some View {

@@ -248,6 +248,9 @@ struct ChatMessageBubble: View {
     var onTapReply: (String) -> Void = { _ in }
     /// Tapped the sender's photo beside an incoming group bubble.
     var onTapAvatar: () -> Void = {}
+    /// Photos sent together with this one: drawn as a swipeable card stack
+    /// instead of a bubble. `message` is then the card in front.
+    var album: PhotoAlbum? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Your bubbles' colour, from Settings › Bubble colour.
@@ -318,15 +321,7 @@ struct ChatMessageBubble: View {
                             .padding(.horizontal, isPlainImage ? 0 : 14)
                             .padding(.vertical, isPlainImage ? 0 : 10)
                     }
-                    .background(bubbleFill, in: BubbleShape(isFromMe: isMine))
-                    .clipShape(BubbleShape(isFromMe: isMine))
-                    .overlay {
-                        // Theirs sit on the page like the website's cards: a
-                        // surface with a hairline edge.
-                        if !isMine {
-                            BubbleShape(isFromMe: false).stroke(Palette.hairline, lineWidth: 1)
-                        }
-                    }
+                    .modifier(BubbleBackground(isMine: isMine, fill: bubbleFill, isBare: isAlbum))
 
                     if showsFooter || (isMine && message.status == .failed) {
                         footer
@@ -343,6 +338,7 @@ struct ChatMessageBubble: View {
                                    action: onTapAvatar))
         .modifier(VoiceMessageAction(enabled: message.kind == .audio && !message.isDeleted,
                                      isPlaying: isPlayingAudio, action: toggleAudio))
+        .modifier(AlbumAccessibility(album: isAlbum ? album : nil))
         .task(id: audioURL) {
             guard message.kind == .audio, !message.isDeleted else { return }
             prepareAudio()
@@ -375,6 +371,13 @@ struct ChatMessageBubble: View {
             .font(.body.italic())
             .foregroundStyle(isMine ? bubbleText.opacity(0.8) : .secondary)
             .fixedSize(horizontal: false, vertical: true)
+
+        } else if message.kind == .image, let album, album.urls.count > 1 {
+            PhotoStack(urls: album.urls,
+                       front: album.$front,
+                       fansLeft: isMine,
+                       onTap: onTapImage,
+                       zoomNamespace: imageTransition)
 
         } else if message.kind == .image {
             imageContent
@@ -499,6 +502,11 @@ struct ChatMessageBubble: View {
         message.kind == .image && !message.isDeleted
     }
 
+    /// A card stack draws its own cards, with no bubble around them.
+    private var isAlbum: Bool {
+        isPlainImage && (album?.urls.count ?? 0) > 1
+    }
+
     private var quoteFill: Color {
         isMine ? bubbleText.opacity(0.18) : Palette.surfaceSunken
     }
@@ -522,6 +530,10 @@ struct ChatMessageBubble: View {
         parts.append(isMine ? String(localized: "You") : (senderAccessibilityName ?? senderName ?? String(localized: "Them")))
         if message.isDeleted {
             parts.append(String(localized: "This message was deleted"))
+        } else if isAlbum, let album {
+            let count = album.urls.count
+            let shown = ((album.front % count) + count) % count + 1
+            parts.append(String(localized: "\(count) photos, showing \(shown) of \(count)"))
         } else if message.kind == .image {
             parts.append(String(localized: "Photo"))
         } else if message.kind == .audio {
@@ -658,6 +670,48 @@ struct BubbleShape: Shape {
 
 /// Marks a photo as where the full-screen viewer zooms out of, when the
 /// caller passed a namespace.
+/// Swipe up or down with VoiceOver to move through a card stack.
+private struct AlbumAccessibility: ViewModifier {
+    let album: PhotoAlbum?
+
+    func body(content: Content) -> some View {
+        if let album, album.urls.count > 1 {
+            let count = album.urls.count
+            content.accessibilityAdjustableAction { direction in
+                let step = direction == .decrement ? -1 : 1
+                album.front = ((album.front + step) % count + count) % count
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// The bubble shape behind a message; none behind a card stack, which also
+/// must not be clipped (its cards fan out past the front one).
+private struct BubbleBackground: ViewModifier {
+    let isMine: Bool
+    let fill: Color
+    let isBare: Bool
+
+    func body(content: Content) -> some View {
+        if isBare {
+            content
+        } else {
+            content
+                .background(fill, in: BubbleShape(isFromMe: isMine))
+                .clipShape(BubbleShape(isFromMe: isMine))
+                .overlay {
+                    // Theirs sit on the page like the website's cards: a
+                    // surface with a hairline edge.
+                    if !isMine {
+                        BubbleShape(isFromMe: false).stroke(Palette.hairline, lineWidth: 1)
+                    }
+                }
+        }
+    }
+}
+
 private struct ZoomSource: ViewModifier {
     let id: URL
     let namespace: Namespace.ID?

@@ -13,10 +13,19 @@ struct AttachmentPanel: View {
     enum Page { case menu, photos }
 
     @Binding var page: Page
-    @Binding var pickerItem: PhotosPickerItem?
-    var canRecord: Bool
+    /// Photos ticked in the inline grid, in the order they were ticked.
+    @Binding var selection: [PhotosPickerItem]
+    /// True while the ticked photos load; Send shows a spinner meanwhile.
+    var isSending: Bool
+    var onSendSelection: () -> Void
+    /// The chat's bubble colours, so Send matches the composer's send button.
+    var sendFill: Color
+    var sendText: Color
     var onCamera: () -> Void
     var onAllPhotos: () -> Void
+
+    /// Most photos that can go in one go.
+    static let maxPhotos = 4
 
     private static let cameraAvailable = UIImagePickerController.isSourceTypeAvailable(.camera)
 
@@ -73,9 +82,10 @@ struct AttachmentPanel: View {
     // MARK: Photos
 
     private var photos: some View {
-        PhotosPicker(selection: $pickerItem, matching: .images,
+        PhotosPicker(selection: $selection, maxSelectionCount: Self.maxPhotos,
+                     selectionBehavior: .continuousAndOrdered, matching: .images,
                      preferredItemEncoding: .compatible, photoLibrary: .shared()) {
-            Text("Choose a photo")
+            Text("Choose photos")
         }
         .photosPickerStyle(.inline)
         .photosPickerDisabledCapabilities([.search, .collectionNavigation,
@@ -86,6 +96,7 @@ struct AttachmentPanel: View {
         .overlay(alignment: .bottom) {
             HStack {
                 Button {
+                    selection = []
                     withAnimation(.snappy) { page = .menu }
                 } label: {
                     Image(systemName: "chevron.left")
@@ -99,17 +110,41 @@ struct AttachmentPanel: View {
 
                 Spacer()
 
-                Button(action: onAllPhotos) {
-                    Text("All Photos")
+                if selection.isEmpty {
+                    Button(action: onAllPhotos) {
+                        Text("All Photos")
+                            .font(.body.weight(.semibold))
+                            .padding(.horizontal, 18)
+                            .frame(height: 44)
+                            .glassCapsule()
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button(action: onSendSelection) {
+                        Label {
+                            Text("Send \(selection.count)")
+                        } icon: {
+                            if isSending {
+                                ProgressView().tint(sendText)
+                            } else {
+                                Image(systemName: "arrow.up")
+                            }
+                        }
                         .font(.body.weight(.semibold))
+                        .foregroundStyle(sendText)
                         .padding(.horizontal, 18)
                         .frame(height: 44)
-                        .glassCapsule()
+                        .background(sendFill, in: Capsule())
                         .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSending)
+                    .transition(.scale.combined(with: .opacity))
                 }
-                .buttonStyle(.plain)
             }
             .padding(10)
+            .animation(.snappy, value: selection.isEmpty)
         }
     }
 }
