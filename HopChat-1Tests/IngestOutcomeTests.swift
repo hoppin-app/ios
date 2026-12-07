@@ -49,6 +49,27 @@ private struct Pair {
 @Suite("Ingest — accepted envelopes")
 struct IngestAcceptedTests {
 
+    @Test("a profile arriving before the first message is retained for the new contact")
+    func profileBeforeMessage() async throws {
+        let pair = try await Pair.make()
+        let photo = Data([1, 2, 3])
+        let profile = ChatPayload(kind: .profile, displayName: "Alice",
+                                  avatarJPEGBase64: photo.base64EncodedString())
+        let envelope = try EnvelopeFactory.seal(profile, from: pair.alice, to: pair.bob,
+                                                 timestamp: pair.now)
+        #expect(await pair.bob.service.processIncoming(envelope) == .accepted)
+        let contact = try #require(pair.bob.store.contact(for: pair.alice.phone))
+        #expect(!contact.isSaved)
+        #expect(contact.profileName == "Alice")
+        let filename = try #require(contact.avatarFilename)
+        #expect(try Data(contentsOf: pair.bob.store.avatarURL(filename)) == photo)
+
+        let message = try EnvelopeFactory.text("hello", from: pair.alice, to: pair.bob,
+                                               timestamp: pair.now)
+        #expect(await pair.bob.service.processIncoming(message) == .accepted)
+        #expect(pair.bob.store.contact(for: pair.alice.phone)?.avatarFilename == filename)
+    }
+
     @Test("voice messages are sealed, fit the relay and persist in individual and group chats")
     func voiceMessages() async throws {
         let pair = try await Pair.make()

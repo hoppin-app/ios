@@ -102,12 +102,14 @@ final class ServiceHarness {
                         enableLAN: Bool = true,
                         trustBacking: KeyValueSecureStore = InMemorySecureStore(),
                         secureStore: KeyValueSecureStore = InMemorySecureStore(),
-                        dialableAddresses: @escaping (String) -> Bool = DirectAddress.isGloballyRoutable)
+                        dialableAddresses: @escaping (String) -> Bool = DirectAddress.isGloballyRoutable,
+                        profilePhoto: @escaping @MainActor () throws -> Data? = { nil })
     async throws -> ServiceHarness {
         let harness = try makeRegistered(phone: phone, serverKey: serverKey, now: nil,
                                          trustBacking: trustBacking, secureStore: secureStore,
                                          enableLAN: enableLAN,
-                                         dialableAddresses: dialableAddresses)
+                                         dialableAddresses: dialableAddresses,
+                                         profilePhoto: profilePhoto)
         await harness.service.start()
         return harness
     }
@@ -122,7 +124,8 @@ final class ServiceHarness {
                                        enableLAN: Bool,
                                        mesh: MeshDelivering? = nil,
                                        dialableAddresses: @escaping (String) -> Bool
-                                           = DirectAddress.isGloballyRoutable) throws -> ServiceHarness {
+                                           = DirectAddress.isGloballyRoutable,
+                                       profilePhoto: @escaping @MainActor () throws -> Data? = { nil }) throws -> ServiceHarness {
         let serverKeyB64 = serverKey.publicKey.rawRepresentation.base64EncodedString()
         let temp = TempDirectory("hoppin-service")
 
@@ -154,7 +157,8 @@ final class ServiceHarness {
             },
             enableLAN: enableLAN,
             mesh: mesh,
-            dialableAddresses: dialableAddresses)
+            dialableAddresses: dialableAddresses,
+            profilePhoto: profilePhoto)
 
         return ServiceHarness(service: service, crypto: crypto, trust: trust,
                               store: store, phone: phone, secureStore: secureStore,

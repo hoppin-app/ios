@@ -189,6 +189,7 @@ struct MeshSendTests {
         #expect(ChatPayload(kind: .deliveryReceipt).isMeshEligible, "receipts hop too")
         #expect(ChatPayload(kind: .readReceipt).isMeshEligible)
         #expect(ChatPayload(kind: .profile).isMeshEligible)
+        #expect(!ChatPayload(kind: .profile, avatarJPEGBase64: "AQ==").isMeshEligible)
         #expect(ChatPayload(kind: .deleteForEveryone).isMeshEligible)
         #expect(!ChatPayload(kind: .image).isMeshEligible)
         #expect(!ChatPayload(kind: .groupImage).isMeshEligible)

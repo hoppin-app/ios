@@ -158,6 +158,7 @@ final class KademliaService: ObservableObject {
     /// Which addresses a contact may be dialled at. Injected so tests can use
     /// loopback; in the app it is always `DirectAddress.isGloballyRoutable`.
     private let isDialableAddress: (String) -> Bool
+    private let profilePhoto: @MainActor () throws -> Data?
 
     init(crypto: CryptoManager,
          trust: TrustStore,
@@ -165,7 +166,11 @@ final class KademliaService: ObservableObject {
          serverFactory: ((CryptoManager) -> ServerClient)? = nil,
          enableLAN: Bool = true,
          mesh: MeshDelivering? = nil,
-         dialableAddresses: @escaping (String) -> Bool = DirectAddress.isGloballyRoutable) {
+         dialableAddresses: @escaping (String) -> Bool = DirectAddress.isGloballyRoutable,
+         profilePhoto: @escaping @MainActor () throws -> Data? = {
+             guard let filename = SelfProfilePhoto.filename else { return nil }
+             return try Data(contentsOf: ConversationStore.shared.avatarURL(filename))
+         }) {
         self.crypto = crypto
         self.trust = trust
         self.store = store
@@ -175,6 +180,7 @@ final class KademliaService: ObservableObject {
         self.enableLAN = enableLAN
         self.mesh = mesh
         self.isDialableAddress = dialableAddresses
+        self.profilePhoto = profilePhoto
         self.routing = RoutingTable(localID: NodeID.from(phone: crypto.certificate?.phone ?? "unregistered"))
     }
 
@@ -251,6 +257,8 @@ final class KademliaService: ObservableObject {
     private var lastHeardFrom: [String: Date] = [:]
     /// Contacts we already announced our profile to this launch.
     private var profileAnnouncedTo: Set<String> = []
+    private var profileAnnouncementsPending: Set<String> = []
+    private var profileAnnouncementsInFlight: Set<String> = []
     private var typingTimers: [String: Task<Void, Never>] = [:]
     private var lastTypingSentAt: [String: Date] = [:]
 
@@ -684,6 +692,9 @@ final class KademliaService: ObservableObject {
         for recipient in recipients {
             if let route = await sendPayload(payload, to: recipient, envelopeID: messageID) {
                 routes.append(route)
+                if !isGroup {
+                    Task { [weak self] in await self?.announceProfileIfNeeded(to: recipient) }
+                }
             }
         }
 
@@ -1268,6 +1279,7 @@ final class KademliaService: ObservableObject {
             }
 
         case .profile:
+            ensureContactExists(sender)
             applyProfile(payload, from: sender)
 
         case .groupCreate, .groupUpdate, .groupLeave:
@@ -1343,6 +1355,10 @@ final class KademliaService: ObservableObject {
         // Persist first — never block receipt or storage on translation.
         // A duplicate id means we already have it: finished, safe to ack.
         guard store.appendMessage(message) else { return .accepted }
+
+        if payload.kind == .text || payload.kind == .image || payload.kind == .audio {
+            Task { [weak self] in await self?.announceProfileIfNeeded(to: sender) }
+        }
 
         // Notification.
         let title = store.contact(for: sender)?.name ?? sender
@@ -1682,6 +1698,9 @@ final class KademliaService: ObservableObject {
     private func retryLoop() async {
         while !Task.isCancelled && isRunning {
             await retryPending()
+            for phone in profileAnnouncementsPending {
+                await announceProfileIfNeeded(to: phone)
+            }
             try? await Task.sleep(nanoseconds: 30_000_000_000)
         }
     }
@@ -1856,35 +1875,64 @@ final class KademliaService: ObservableObject {
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         UserDefaults.standard.set(trimmed, forKey: AppConfig.Keys.displayName)
 
-        if let avatarJPEG, avatarJPEG.count > ChatPayload.maxAvatarBytes {
+        let currentPhoto: Data?
+        do {
+            currentPhoto = try avatarJPEG ?? profilePhoto()
+        } catch {
+            Log.store.error("Could not read profile photo: \(String(describing: error), privacy: .public)")
+            return
+        }
+        if let currentPhoto, currentPhoto.count > ChatPayload.maxAvatarBytes {
             lastError = String(localized: "That profile photo is too large.")
             return
         }
 
         let payload = ChatPayload(kind: .profile,
                                   displayName: trimmed,
-                                  avatarJPEGBase64: avatarJPEG?.base64EncodedString())
+                                  avatarJPEGBase64: currentPhoto?.base64EncodedString())
         for contact in store.contacts where !contact.isBlocked {
             if await sendPayload(payload, to: contact.phone, envelopeID: UUID().uuidString) != nil {
                 profileAnnouncedTo.insert(contact.phone)
+                profileAnnouncementsPending.remove(contact.phone)
             }
         }
     }
 
     /// Sends our profile to a contact the first time we talk to them.
     private func announceProfileIfNeeded(to phone: String) async {
-        guard !profileAnnouncedTo.contains(phone) else { return }
+        guard !profileAnnouncedTo.contains(phone), !store.isBlocked(phone),
+              profileAnnouncementsInFlight.insert(phone).inserted else { return }
+        profileAnnouncementsPending.insert(phone)
+        defer { profileAnnouncementsInFlight.remove(phone) }
         let name = UserDefaults.standard.string(forKey: AppConfig.Keys.displayName) ?? ""
-        guard !name.isEmpty else { return }
-        profileAnnouncedTo.insert(phone)
-        let payload = ChatPayload(kind: .profile, displayName: name)
-        _ = await sendPayload(payload, to: phone, envelopeID: UUID().uuidString)
+        let avatar: Data?
+        do {
+            avatar = try profilePhoto()
+        } catch {
+            Log.store.error("Could not read profile photo: \(String(describing: error), privacy: .public)")
+            return
+        }
+        guard !name.isEmpty || avatar != nil else {
+            profileAnnouncementsPending.remove(phone)
+            return
+        }
+        let payload = ChatPayload(kind: .profile, displayName: name,
+                                  avatarJPEGBase64: avatar?.base64EncodedString())
+        guard payload.isWellFormed else {
+            Log.store.error("Profile photo is too large to announce")
+            return
+        }
+        if await sendPayload(payload, to: phone, envelopeID: UUID().uuidString) != nil {
+            profileAnnouncedTo.insert(phone)
+            profileAnnouncementsPending.remove(phone)
+        }
     }
 
     // MARK: - Block / report / delete account
 
     func block(phone: String) {
         store.setBlocked(phone, true)
+        profileAnnouncementsPending.remove(phone)
         routing.remove(phone: phone)
         updatePresence()
     }
@@ -1940,6 +1988,8 @@ final class KademliaService: ObservableObject {
         certificateRefreshedAt.removeAll()
         lastHeardFrom.removeAll()
         profileAnnouncedTo.removeAll()
+        profileAnnouncementsPending.removeAll()
+        profileAnnouncementsInFlight.removeAll()
         myPhone = ""
         isRegistered = false
         legacyPhoneHint = nil

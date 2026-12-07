@@ -18,34 +18,50 @@
 //
 
 import Foundation
+import Combine
 import UIKit
 import UserNotifications
 import os
 
 @MainActor
-final class PushRegistration {
+final class PushRegistration: ObservableObject {
 
     static let shared = PushRegistration()
 
-    /// `token|phone` last accepted by the relay, so an unchanged token isn't
-    /// re-sent on every launch. Cleared with the rest of `hoppin.*` on account
-    /// deletion.
+    /// Records that a token was sent, without persisting the token itself.
     private static let memoKey = "hoppin.push.registered"
 
     private let defaults: UserDefaults
     private let service: KademliaService
-    private var inFlight = false
+    private let authorization: @MainActor () async -> Bool
+    private let registerToken: @MainActor (String, Bool) async -> Bool
+    private var pendingToken: Data?
+    private var registrationTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    @Published private(set) var registrationFailed = false
 
-    init(defaults: UserDefaults = .standard, service: KademliaService = .shared) {
+    init(defaults: UserDefaults = .standard, service: KademliaService = .shared,
+         authorization: @escaping @MainActor () async -> Bool = {
+             switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+             case .authorized, .provisional, .ephemeral: return true
+             default: return false
+             }
+         },
+         registerToken: (@MainActor (String, Bool) async -> Bool)? = nil) {
         self.defaults = defaults
         self.service = service
+        self.authorization = authorization
+        self.registerToken = registerToken ?? { token, sandbox in
+            await service.registerPushToken(token, sandbox: sandbox)
+        }
+        if defaults.object(forKey: Self.memoKey) is String {
+            defaults.set(true, forKey: Self.memoKey)
+        }
     }
 
-    /// Whether the relay currently holds a token for this install. Read by the
-    /// "Your data" screen, which must not claim less than the relay actually
-    /// has.
+    /// Whether this install has registered a token that has not been withdrawn.
     var isRegisteredWithRelay: Bool {
-        defaults.string(forKey: Self.memoKey) != nil
+        defaults.object(forKey: Self.memoKey) != nil
     }
 
     // MARK: - Entry points
@@ -56,9 +72,7 @@ final class PushRegistration {
     func refresh() async {
         guard service.isRegistered else { return }
 
-        let enabled = defaults.object(forKey: AppConfig.Keys.notificationsEnabled) == nil
-            ? true : defaults.bool(forKey: AppConfig.Keys.notificationsEnabled)
-        guard enabled, await isAuthorized() else {
+        guard notificationsEnabled, await authorization() else {
             await withdraw()
             return
         }
@@ -70,29 +84,44 @@ final class PushRegistration {
         UIApplication.shared.registerForRemoteNotifications()
     }
 
-    /// iOS handed us a token. Send it on if the relay hasn't got this one yet.
+    /// iOS handed us a token. Re-register it even if it has not changed: the
+    /// relay may have lost or discarded its copy.
     func didRegister(deviceToken: Data) {
-        let token = deviceToken.map { String(format: "%02x", $0) }.joined()
-        guard !token.isEmpty else { return }
-
-        let memo = "\(token)|\(service.myPhone)"
-        guard defaults.string(forKey: Self.memoKey) != memo, !inFlight else { return }
-
-        inFlight = true
-        Task {
-            let sandbox = APNsEnvironment.isSandbox
-            if await service.registerPushToken(token, sandbox: sandbox) {
-                defaults.set(memo, forKey: Self.memoKey)
-            }
-            inFlight = false
+        guard !deviceToken.isEmpty else { return }
+        pendingToken = deviceToken
+        guard registrationTask == nil else { return }
+        registrationTask = Task { [weak self] in
+            guard let self else { return }
+            await self.sendPendingTokens()
         }
     }
 
-    /// iOS could not produce a token. Nothing to tell the user: without push
-    /// the app still fetches on launch and on background refresh, which is
-    /// exactly how it behaved before push existed.
+    private func sendPendingTokens() async {
+        while let deviceToken = pendingToken {
+            pendingToken = nil
+            guard service.isRegistered, notificationsEnabled, await authorization() else { continue }
+            let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+            let phone = service.myPhone
+            if await registerToken(token, APNsEnvironment.isSandbox) {
+                defaults.set(true, forKey: Self.memoKey)
+                registrationFailed = false
+                retryTask?.cancel()
+                retryTask = nil
+                if service.myPhone == phone && !notificationsEnabled {
+                    await clearRelayToken()
+                }
+            } else {
+                registrationFailed = true
+                scheduleRetry()
+            }
+        }
+        registrationTask = nil
+    }
+
     func didFailToRegister(_ error: Error) {
         Log.app.error("APNs registration failed: \(error.localizedDescription, privacy: .public)")
+        registrationFailed = true
+        scheduleRetry()
     }
 
     /// A push woke the app. The payload says nothing, so the only sensible
@@ -107,18 +136,40 @@ final class PushRegistration {
     /// has. Both halves matter: unregistering alone would leave the relay
     /// pushing to a token Apple no longer routes.
     private func withdraw() async {
-        let hadToken = defaults.string(forKey: Self.memoKey) != nil
+        retryTask?.cancel()
+        retryTask = nil
+        pendingToken = nil
+        if let registrationTask { await registrationTask.value }
+        retryTask?.cancel()
+        retryTask = nil
+        if notificationsEnabled, await authorization() { return }
         UIApplication.shared.unregisterForRemoteNotifications()
-        guard hadToken else { return }
+        registrationFailed = false
+        await clearRelayToken()
+    }
+
+    private func clearRelayToken() async {
+        guard defaults.object(forKey: Self.memoKey) != nil else { return }
         if await service.clearPushToken() {
             defaults.removeObject(forKey: Self.memoKey)
+        } else {
+            registrationFailed = true
+            scheduleRetry()
         }
     }
 
-    private func isAuthorized() async -> Bool {
-        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
-        case .authorized, .provisional, .ephemeral: return true
-        default: return false
+    private var notificationsEnabled: Bool {
+        defaults.object(forKey: AppConfig.Keys.notificationsEnabled) == nil
+            || defaults.bool(forKey: AppConfig.Keys.notificationsEnabled)
+    }
+
+    private func scheduleRetry() {
+        guard retryTask == nil else { return }
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled, let self else { return }
+            self.retryTask = nil
+            await self.refresh()
         }
     }
 }

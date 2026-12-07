@@ -18,6 +18,7 @@ struct SettingsNotificationsView: View {
     @AppStorage(AppConfig.Keys.notificationsSound)   private var playSound = true
 
     @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var pushRegistration = PushRegistration.shared
     @State private var systemStatus: UNAuthorizationStatus = .notDetermined
     @State private var isRequesting = false
 
@@ -103,6 +104,8 @@ struct SettingsNotificationsView: View {
         } footer: {
             if systemStatus == .denied {
                 Text("iOS is blocking hoppin notifications, so the switches below have no effect until you allow them in Settings.")
+            } else if notificationsEnabled && pushRegistration.registrationFailed {
+                Text("Push registration failed. Check your connection and app signing, then try again.")
             }
         }
     }
