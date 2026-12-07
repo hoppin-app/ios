@@ -377,7 +377,8 @@ struct ChatMessageBubble: View {
                        front: album.$front,
                        fansLeft: isMine,
                        onTap: onTapImage,
-                       zoomNamespace: imageTransition)
+                       zoomNamespace: imageTransition,
+                       zoomID: album.zoomID)
 
         } else if message.kind == .image {
             imageContent
@@ -726,20 +727,32 @@ private struct ZoomSource: ViewModifier {
 
 struct FullScreenImageViewer: View {
 
-    let url: URL
+    /// One photo, or the photos of a stack to swipe through.
+    let urls: [URL]
+    var startIndex: Int = 0
+    var onPageChange: (Int) -> Void = { _ in }
 
-    @State private var saveState: SaveState = .idle
+    @State private var saveStates: [URL: SaveState] = [:]
+    @State private var current: URL?
 
     private enum SaveState: Equatable {
         case idle, saving, saved, failed(String)
     }
 
-    /// Pinch, double-tap and pan to zoom; drag down to close (see
-    /// ZoomableImageViewer). Save to Photos sits top right.
+    private func state(for url: URL) -> SaveState { saveStates[url] ?? .idle }
+
+    /// Pinch, double-tap and pan to zoom; drag down to close; swipe sideways
+    /// between photos (see ZoomableImageViewer). Save to Photos sits top
+    /// right and saves the photo showing.
     var body: some View {
-        ZoomableImageViewer(url: url) {
+        ZoomableImageViewer(urls: urls, startIndex: startIndex,
+                            onPageChange: { index in
+                                current = urls[index]
+                                onPageChange(index)
+                            }) { url in
+            let saveState = state(for: url)
             Button {
-                Task { await save() }
+                Task { await save(url) }
             } label: {
                 if saveState == .saving {
                     ProgressView().tint(.white)
@@ -755,7 +768,7 @@ struct FullScreenImageViewer: View {
             .accessibilityLabel(Text("Save to Photos"))
         }
         .overlay(alignment: .bottom) {
-            if case .failed(let message) = saveState {
+            if let current, case .failed(let message) = state(for: current) {
                 Text(message)
                     .font(.footnote)
                     .foregroundStyle(.white)
@@ -764,17 +777,20 @@ struct FullScreenImageViewer: View {
                     .background(.red.opacity(0.85))
             }
         }
+        .onAppear {
+            if current == nil, urls.indices.contains(startIndex) { current = urls[startIndex] }
+        }
     }
 
-    private func save() async {
-        saveState = .saving
+    private func save(_ url: URL) async {
+        saveStates[url] = .saving
         let result = await PhotoSaver.save(fileURL: url)
         switch result {
         case .success:
-            saveState = .saved
+            saveStates[url] = .saved
         case .failure(let message):
             Log.ui.error("Saving a photo failed: \(message, privacy: .public)")
-            saveState = .failed(message)
+            saveStates[url] = .failed(message)
         }
     }
 }

@@ -53,7 +53,7 @@ struct TextRoomView: View {
     @StateObject private var kad = KademliaService.shared
     @ObservedObject private var trust = TrustStore.shared
 
-    @State private var fullScreenImage: URL?
+    @State private var fullScreenPhotos: PhotoViewerItem?
     @State private var showGroupDetail = false
     @State private var showContactDetail = false
     /// A group member whose card is open, from tapping their photo.
@@ -274,9 +274,15 @@ struct TextRoomView: View {
         .contactDetailBloom(contact: cardContact,
                             isPresented: $showContactDetail,
                             namespace: contactAvatar)
-        .fullScreenCover(item: $fullScreenImage) { url in
-            FullScreenImageViewer(url: url)
-                .navigationTransition(.zoom(sourceID: url, in: photoZoom))
+        .fullScreenCover(item: $fullScreenPhotos) { item in
+            FullScreenImageViewer(urls: item.urls,
+                                  startIndex: item.startIndex,
+                                  onPageChange: { index in
+                                      // The stack follows, so closing zooms
+                                      // back into the photo being viewed.
+                                      if let albumID = item.albumID { albumFront[albumID] = index }
+                                  })
+                .navigationTransition(.zoom(sourceID: item.sourceID, in: photoZoom))
         }
         .sheet(item: $memberCard) { ContactDetailSheet(contact: $0) }
         .groupDetailBloom(groupID: group?.id,
@@ -576,7 +582,15 @@ struct TextRoomView: View {
             showsFooter: showsFooter ?? (message.id == messages.last?.id),
             showsOriginal: showingOriginal.contains(message.id),
             isOffline: kad.connectionState != .online,
-            onTapImage: { fullScreenImage = $0 },
+            onTapImage: { url in
+                if let album, let index = album.urls.firstIndex(of: url) {
+                    fullScreenPhotos = PhotoViewerItem(urls: album.urls, startIndex: index,
+                                                       sourceID: album.zoomID, albumID: album.zoomID)
+                } else {
+                    fullScreenPhotos = PhotoViewerItem(urls: [url], startIndex: 0,
+                                                       sourceID: url, albumID: nil)
+                }
+            },
             imageTransition: photoZoom,
             onRetry: { retry(message) },
             onTapReply: { scrollTarget = $0 },
@@ -617,7 +631,8 @@ struct TextRoomView: View {
         )
         let front = photos[frontBinding.wrappedValue]
         let album = PhotoAlbum(urls: photos.compactMap { $0.imageFilename.map { store.imageURL($0) } },
-                               front: frontBinding)
+                               front: frontBinding,
+                               zoomID: id)
         return bubble(for: front, startsRun: startsRun,
                       album: album,
                       showsFooter: photos.contains { $0.id == messages.last?.id })
@@ -994,6 +1009,21 @@ private struct SwipeableRow<Bubble: View, Time: View>: View {
                 .opacity(reveal / timeRevealWidth)
         }
     }
+}
+
+// MARK: - Full-screen photos
+
+/// What the full-screen viewer shows: one photo, or a stack's photos opened
+/// at the one tapped.
+private struct PhotoViewerItem: Identifiable {
+    let urls: [URL]
+    let startIndex: Int
+    /// The bubble or stack the viewer zooms out of and back into.
+    let sourceID: AnyHashable
+    /// The album row whose front card follows the viewer, if any.
+    let albumID: String?
+
+    var id: AnyHashable { sourceID }
 }
 
 // MARK: - URL as a sheet item

@@ -13,6 +13,9 @@ import UIKit
 struct PhotoAlbum {
     let urls: [URL]
     @Binding var front: Int
+    /// Stays the same whichever photo is in front, so the full-screen viewer
+    /// zooms back into the front card after swiping through the photos.
+    let zoomID: String
 }
 
 struct PhotoStack: View {
@@ -22,6 +25,8 @@ struct PhotoStack: View {
     let fansLeft: Bool
     var onTap: (URL) -> Void = { _ in }
     var zoomNamespace: Namespace.ID? = nil
+    /// The front card's zoom source; the photo's URL when not set.
+    var zoomID: String? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragX: CGFloat = 0
@@ -79,7 +84,8 @@ struct PhotoStack: View {
                             .padding(10)
                     }
                 }
-                .modifier(PhotoZoomSource(id: url, namespace: isFront ? zoomNamespace : nil))
+                .modifier(PhotoZoomSource(id: zoomID.map(AnyHashable.init) ?? AnyHashable(url),
+                                          namespace: isFront ? zoomNamespace : nil))
         }
         .buttonStyle(.plain)
         .disabled(!isFront)
@@ -114,7 +120,7 @@ struct PhotoStack: View {
 }
 
 private struct PhotoZoomSource: ViewModifier {
-    let id: URL
+    let id: AnyHashable
     let namespace: Namespace.ID?
     func body(content: Content) -> some View {
         if let namespace {
