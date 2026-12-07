@@ -141,6 +141,7 @@ nonisolated struct ChatPayload: Codable, Equatable {
         // An address hint is about reaching someone over the internet, which
         // is exactly what the mesh is used in the absence of.
         case .image, .groupImage, .audio, .groupAudio, .typing, .addressHint: return false
+        case .profile: return avatarJPEGBase64 == nil
         default: return true
         }
     }

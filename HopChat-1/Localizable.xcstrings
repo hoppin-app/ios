@@ -2278,6 +2278,23 @@
         }
       }
     },
+    "Contacts and senders" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contacts and senders"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contactos e remetentes"
+          }
+        }
+      }
+    },
     "Continue" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6191,6 +6208,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Perfil. %1$@. %2$@"
+          }
+        }
+      }
+    },
+    "Push registration failed. Check your connection and app signing, then try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push registration failed. Check your connection and app signing, then try again."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falha no registo das notificações push. Verifique a ligação e a assinatura da aplicação e tente novamente."
           }
         }
       }
@@ -10424,19 +10458,19 @@
         }
       }
     },
-    "Your name and photo are sent, encrypted, to people in your contacts. They are never stored on the relay server." : {
+    "Your name and photo are sent, encrypted, to your contacts and people who message you. They are never stored on the relay server." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your name and photo are sent, encrypted, to people in your contacts. They are never stored on the relay server."
+            "value" : "Your name and photo are sent, encrypted, to your contacts and people who message you. They are never stored on the relay server."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O seu nome e fotografia são enviados, encriptados, às pessoas nos seus contactos. Nunca são guardados no servidor de retransmissão."
+            "value" : "O seu nome e fotografia são enviados, encriptados, aos seus contactos e às pessoas que lhe enviam mensagens. Nunca são guardados no servidor de retransmissão."
           }
         }
       }
