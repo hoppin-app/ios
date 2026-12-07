@@ -81,11 +81,21 @@ struct TextRoomView: View {
     @State private var fluid = FluidScrollModel()
     /// Scrolled up into older messages: show the jump-to-latest button.
     @State private var isAwayFromBottom = false
+    /// The very end of the thread is on screen. Ground truth for "at the
+    /// newest message": the distance check above uses the thread's height,
+    /// which a lazy list only estimates and can be off by hundreds of points.
+    @State private var isEndVisible = true
     /// The whole thread fits on screen. Short threads stay pinned to the
     /// top; only a thread that overflows is kept scrolled to its newest end.
     @State private var threadFits = false
     /// No drag or fling in progress, so the list may be moved for the user.
     @State private var isScrollIdle = true
+    /// The reader has touched the thread since it opened.
+    @State private var hasScrolled = false
+    /// Drives the jump-to-latest button. Scrolling to the bottom edge works
+    /// even when the lazy list has only estimated the rows in between,
+    /// where scrolling to the bottom marker by id did nothing.
+    @State private var scrollPosition = ScrollPosition()
     /// Translated messages the user flipped back to the original text.
     @State private var showingOriginal: Set<String> = []
 
@@ -422,11 +432,15 @@ struct TextRoomView: View {
                         Color.clear
                             .frame(height: 1)
                             .id(Self.bottomID)
+                            .onScrollVisibilityChange(threshold: 0.01) { visible in
+                                withAnimation(.snappy) { isEndVisible = visible }
+                            }
                     }
                     .padding(.vertical, 12)
                     .frame(maxWidth: 700)
                     .frame(maxWidth: .infinity)
                 }
+                .scrollPosition($scrollPosition)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
                 // Keeping the bottom in place on a size change (keyboard,
                 // banner, sheet) is right for a long thread, but it pushed a
@@ -454,10 +468,13 @@ struct TextRoomView: View {
                                      nearBottom: distanceFromBottom < 40)
                 } action: { old, new in
                     threadFits = new.fits
-                    if old.bottomInset != new.bottomInset, !new.fits, old.nearBottom || old.fits {
+                    if old.bottomInset != new.bottomInset, !new.fits, old.nearBottom || old.fits,
+                       isScrollIdle {
                         // The floating composer changes the insets, not the
                         // size (keyboard, reply bar, banner), so the size
                         // anchor doesn't fire: keep the newest message in view.
+                        // Never mid-scroll, or it yanks the thread away from
+                        // the reader's finger.
                         withAnimation(.easeOut(duration: 0.2)) {
                             proxy.scrollTo(Self.bottomID, anchor: .bottom)
                         }
@@ -475,12 +492,13 @@ struct TextRoomView: View {
                 }
                 .onScrollPhaseChange { _, phase in
                     isScrollIdle = phase == .idle
+                    if phase == .interacting { hasScrolled = true }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if isAwayFromBottom {
+                    if isAwayFromBottom && !isEndVisible {
                         jumpToLatestButton {
                             withAnimation(.easeOut(duration: 0.3)) {
-                                proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                                scrollPosition.scrollTo(edge: .bottom)
                             }
                         }
                         .padding(.trailing, 16)
@@ -492,6 +510,9 @@ struct TextRoomView: View {
                     await Task.yield()
                     scrollToBottom(proxy)
                     try? await Task.sleep(for: .milliseconds(150))
+                    // On a cold first load this can run late, after the
+                    // reader has started scrolling: leave them where they are.
+                    guard !hasScrolled else { return }
                     scrollToBottom(proxy)
                 }
                 .onChange(of: messages.last?.id) { _, id in

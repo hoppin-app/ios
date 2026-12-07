@@ -16,6 +16,7 @@
 import SwiftUI
 import UIKit
 import AVFoundation
+import ImageIO
 import os
 
 // MARK: - Formatters
@@ -441,9 +442,12 @@ struct ChatMessageBubble: View {
             Button {
                 onTapImage(imageURL)
             } label: {
+                // Sized from the file before it loads: a bubble that grew
+                // once its photo appeared changed the thread's height while
+                // scrolling, and the thread jumped back to the bottom.
+                let size = PhotoBubbleSize.size(for: imageURL)
                 CachedFileImage(url: imageURL, maxPixel: 900)
-                    .frame(maxWidth: 240, maxHeight: 300)
-                    .frame(minWidth: 120, minHeight: 90)
+                    .frame(width: size.width, height: size.height)
                     .clipped()
                     .modifier(ZoomSource(id: imageURL, namespace: imageTransition))
             }
@@ -710,6 +714,50 @@ private struct BubbleBackground: ViewModifier {
                     }
                 }
         }
+    }
+}
+
+/// The on-screen size of a single photo bubble, read from the image file's
+/// header (no decoding) and remembered, so the bubble has its final size
+/// from its first frame.
+enum PhotoBubbleSize {
+    static let maxSize = CGSize(width: 240, height: 300)
+    static let minSize = CGSize(width: 120, height: 90)
+
+    private static let cache = NSCache<NSString, NSValue>()
+
+    static func size(for url: URL) -> CGSize {
+        let key = url.path as NSString
+        if let cached = cache.object(forKey: key) { return cached.cgSizeValue }
+        let size = fitted(pixelSize(of: url))
+        cache.setObject(NSValue(cgSize: size), forKey: key)
+        return size
+    }
+
+    /// Fits the photo's shape into the bubble's limits; very wide or tall
+    /// photos are cropped to the minimum rather than becoming slivers.
+    static func fitted(_ pixels: CGSize?) -> CGSize {
+        guard let pixels, pixels.width > 0, pixels.height > 0 else { return maxSize }
+        let aspect = pixels.width / pixels.height
+        var width = maxSize.width
+        var height = width / aspect
+        if height > maxSize.height {
+            height = maxSize.height
+            width = height * aspect
+        }
+        return CGSize(width: max(width, minSize.width).rounded(),
+                      height: max(height, minSize.height).rounded())
+    }
+
+    private static func pixelSize(of url: URL) -> CGSize? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+              let height = properties[kCGImagePropertyPixelHeight] as? CGFloat
+        else { return nil }
+        // EXIF orientations 5–8 are rotated a quarter turn.
+        let orientation = properties[kCGImagePropertyOrientation] as? UInt32 ?? 1
+        return orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
     }
 }
 
