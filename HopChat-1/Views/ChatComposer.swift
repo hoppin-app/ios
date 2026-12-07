@@ -101,19 +101,11 @@ struct ChatComposer: View {
     var body: some View {
         VStack(spacing: 6) {
             if let imageError {
-                Text(imageError)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
+                floatingNote(Text(imageError).font(.footnote).foregroundStyle(.red))
             }
 
             if let error = voice.error {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
+                floatingNote(Text(error).font(.footnote).foregroundStyle(.red))
             }
 
             if let replyContext {
@@ -124,166 +116,22 @@ struct ChatComposer: View {
                 suggestionBar(suggestion)
             }
 
-            HStack(alignment: .bottom, spacing: 10) {
+            Group {
                 if voice.isRecording || voice.recording != nil {
-                    Button { voice.cancel() } label: {
-                        Image(systemName: "trash")
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isSendingAudio)
-                    .accessibilityLabel(Text("Cancel"))
-
-                    HStack(spacing: 8) {
-                        if voice.isRecording {
-                            Circle()
-                                .fill(.red)
-                                .frame(width: 8, height: 8)
-                                .accessibilityHidden(true)
-                        }
-                        Text(verbatim: voiceTimerText)
-                            .font(.body.monospacedDigit())
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(Palette.surface,
-                                in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(Palette.hairlineStrong, lineWidth: 1)
-                    )
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(voice.isRecording ? "Recording" : "Voice message ready"))
-                    .accessibilityValue(Text(verbatim: voiceTimerText))
-
-                    if !voice.isRecording {
-                        Button {
-                            Task { await voice.start() }
-                        } label: {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.body.weight(.semibold))
-                                .frame(width: 34, height: 34)
-                                .background(Palette.surfaceSunken, in: Circle())
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isSendBlocked || isSendingAudio)
-                        .accessibilityLabel(Text("Record again"))
-                        .accessibilityHint(Text("Discards this recording and starts a new one."))
-                    }
-
-                    Button {
-                        if voice.isRecording {
-                            voice.stop()
-                        } else if let audio = voice.recording, !isSendBlocked {
-                            isSendingAudio = true
-                            Task {
-                                if await onAudio(audio) { voice.cancel() }
-                                isSendingAudio = false
-                            }
-                        }
-                    } label: {
-                        Group {
-                            if isSendingAudio {
-                                ProgressView()
-                                    .tint(BubbleColor.textColor(from: bubbleHex))
-                            } else {
-                                Image(systemName: voice.isRecording ? "stop.fill" : "arrow.up")
-                                    .font(.body.weight(.bold))
-                            }
-                        }
-                        .foregroundStyle(BubbleColor.textColor(from: bubbleHex))
-                        .frame(width: 34, height: 34)
-                        .background(BubbleColor.color(from: bubbleHex), in: Circle())
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isSendingAudio || (!voice.isRecording && isSendBlocked))
-                    .accessibilityLabel(Text(voice.isRecording ? "Stop" : (isSendingAudio ? "Sending" : "Send")))
+                    voiceRow
                 } else {
-                    PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
-                        Group {
-                            if isPreparingImage {
-                                ProgressView()
-                            } else {
-                                Image(systemName: "photo.on.rectangle")
-                                    .font(.body)
-                            }
-                        }
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .disabled(isSendBlocked || isPreparingImage)
-                    .accessibilityLabel(Text("Send a photo"))
-
-                    TextField(placeholder, text: $text, axis: .vertical)
-                        .font(.body)
-                        .lineLimit(1...6)
-                        .focused($isFocused)
-                        .textInputAutocapitalization(.sentences)
-                        .disabled(isSendBlocked)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(Palette.surface,
-                                    in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                .strokeBorder(Palette.hairlineStrong, lineWidth: 1)
-                        )
-                        .accessibilityLabel(Text(placeholder))
-
-                    Button {
-                        send()
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.body.weight(.bold))
-                            .foregroundStyle(canSend ? BubbleColor.textColor(from: bubbleHex) : Color.white)
-                            .frame(width: 34, height: 34)
-                            .background(canSend ? BubbleColor.color(from: bubbleHex) : Color(.systemGray4),
-                                        in: Circle())
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(!canSend)
-                    .accessibilityLabel(Text("Send"))
-
-                    Button {
-                        Task { await voice.start() }
-                    } label: {
-                        if voice.isRequestingPermission {
-                            ProgressView().frame(width: 44, height: 44)
-                        } else {
-                            Image(systemName: "mic.fill")
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                    }
-                    .disabled(isSendBlocked || voice.isRequestingPermission)
-                    .accessibilityLabel(Text("Record a voice message"))
+                    composeRow
                 }
             }
+            .glassGroup(spacing: 8)
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.bottom, 6)
 
             if let blockedReason, isSendBlocked {
-                Text(blockedReason)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
+                floatingNote(Text(blockedReason).font(.caption).foregroundStyle(.secondary))
                     .padding(.bottom, 4)
             }
         }
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
         .onChange(of: text) { _, newValue in
             scheduleSuggestion(for: newValue)
             guard !newValue.isEmpty, !isSendBlocked else { return }
@@ -321,6 +169,187 @@ struct ChatComposer: View {
                 voice.error = String(localized: "Recording was interrupted.")
             }
         }
+    }
+
+    // MARK: Input rows
+
+    /// Messages-style: a + button for photos beside one glass capsule that
+    /// holds the field and a trailing button (voice when empty, send once
+    /// there is text).
+    private var composeRow: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
+                Group {
+                    if isPreparingImage {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "plus")
+                            .font(.title3.weight(.medium))
+                    }
+                }
+                .foregroundStyle(.primary)
+                .frame(width: Self.barHeight, height: Self.barHeight)
+                .glassCircle()
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isSendBlocked || isPreparingImage)
+            .accessibilityLabel(Text("Send a photo"))
+
+            HStack(alignment: .bottom, spacing: 4) {
+                TextField(placeholder, text: $text, axis: .vertical)
+                    .font(.body)
+                    .lineLimit(1...6)
+                    .focused($isFocused)
+                    .textInputAutocapitalization(.sentences)
+                    .disabled(isSendBlocked)
+                    .padding(.leading, 16)
+                    .padding(.vertical, 11)
+                    .accessibilityLabel(Text(placeholder))
+
+                trailingButton
+                    .padding(.trailing, 5)
+                    .padding(.bottom, 5)
+            }
+            .frame(minHeight: Self.barHeight)
+            .glassPill(cornerRadius: Self.barHeight / 2)
+            .animation(.snappy(duration: 0.2), value: canSend)
+        }
+    }
+
+    @ViewBuilder
+    private var trailingButton: some View {
+        if canSend {
+            Button(action: send) {
+                Image(systemName: "arrow.up")
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(BubbleColor.textColor(from: bubbleHex))
+                    .frame(width: 34, height: 34)
+                    .background(BubbleColor.color(from: bubbleHex), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .transition(.scale(scale: 0.5).combined(with: .opacity))
+            .accessibilityLabel(Text("Send"))
+        } else {
+            Button {
+                Task { await voice.start() }
+            } label: {
+                Group {
+                    if voice.isRequestingPermission {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "mic.fill")
+                            .font(.body.weight(.semibold))
+                    }
+                }
+                .foregroundStyle(.secondary)
+                .frame(width: 34, height: 34)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isSendBlocked || voice.isRequestingPermission)
+            .transition(.scale(scale: 0.5).combined(with: .opacity))
+            .accessibilityLabel(Text("Record a voice message"))
+        }
+    }
+
+    /// While recording or holding a recording: discard on the left, the
+    /// timer and its controls in the capsule.
+    private var voiceRow: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            Button { voice.cancel() } label: {
+                Image(systemName: "trash")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .frame(width: Self.barHeight, height: Self.barHeight)
+                    .glassCircle()
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isSendingAudio)
+            .accessibilityLabel(Text("Cancel"))
+
+            HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    if voice.isRecording {
+                        Circle()
+                            .fill(.red)
+                            .frame(width: 8, height: 8)
+                            .accessibilityHidden(true)
+                    }
+                    Text(verbatim: voiceTimerText)
+                        .font(.body.monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(voice.isRecording ? "Recording" : "Voice message ready"))
+                .accessibilityValue(Text(verbatim: voiceTimerText))
+
+                if !voice.isRecording {
+                    Button {
+                        Task { await voice.start() }
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 34, height: 34)
+                            .background(Palette.surfaceSunken, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSendBlocked || isSendingAudio)
+                    .accessibilityLabel(Text("Record again"))
+                    .accessibilityHint(Text("Discards this recording and starts a new one."))
+                }
+
+                Button {
+                    if voice.isRecording {
+                        voice.stop()
+                    } else if let audio = voice.recording, !isSendBlocked {
+                        isSendingAudio = true
+                        Task {
+                            if await onAudio(audio) { voice.cancel() }
+                            isSendingAudio = false
+                        }
+                    }
+                } label: {
+                    Group {
+                        if isSendingAudio {
+                            ProgressView()
+                                .tint(BubbleColor.textColor(from: bubbleHex))
+                        } else {
+                            Image(systemName: voice.isRecording ? "stop.fill" : "arrow.up")
+                                .font(.body.weight(.bold))
+                        }
+                    }
+                    .foregroundStyle(BubbleColor.textColor(from: bubbleHex))
+                    .frame(width: 34, height: 34)
+                    .background(BubbleColor.color(from: bubbleHex), in: Circle())
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isSendingAudio || (!voice.isRecording && isSendBlocked))
+                .accessibilityLabel(Text(voice.isRecording ? "Stop" : (isSendingAudio ? "Sending" : "Send")))
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 5)
+            .frame(minHeight: Self.barHeight)
+            .glassPill(cornerRadius: Self.barHeight / 2)
+        }
+    }
+
+    private static let barHeight: CGFloat = 44
+
+    /// Small text that floats over the thread, so it gets its own glass.
+    private func floatingNote(_ content: some View) -> some View {
+        content
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .glassPill()
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: Suggestion bar
@@ -370,9 +399,11 @@ struct ChatComposer: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Dismiss suggestions"))
         }
-        .padding(.leading, 20)
-        .padding(.trailing, 4)
+        .padding(.leading, 14)
+        .padding(.trailing, 0)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .glassPill()
+        .padding(.horizontal, 12)
         .transition(.opacity)
     }
 
@@ -442,9 +473,10 @@ struct ChatComposer: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Cancel reply"))
         }
-        .padding(.leading, 20)
-        .padding(.trailing, 8)
-        .padding(.top, 6)
+        .padding(.leading, 14)
+        .padding(.trailing, 0)
+        .glassPill()
+        .padding(.horizontal, 12)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 

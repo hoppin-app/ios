@@ -77,15 +77,3 @@ struct ChatHeader<Trailing: View>: View {
 enum ChatHeaderIDs {
     static let avatar = "chat-header-avatar"
 }
-
-// Liquid Glass on iOS 26, material before that.
-private extension View {
-    @ViewBuilder func glassCircle() -> some View {
-        if #available(iOS 26.0, *) { glassEffect(.regular.interactive(), in: .circle) }
-        else { background(.ultraThinMaterial, in: Circle()) }
-    }
-    @ViewBuilder func glassCapsule() -> some View {
-        if #available(iOS 26.0, *) { glassEffect(.regular.interactive(), in: .capsule) }
-        else { background(.ultraThinMaterial, in: Capsule()) }
-    }
-}

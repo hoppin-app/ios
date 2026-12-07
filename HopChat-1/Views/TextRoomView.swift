@@ -202,20 +202,24 @@ struct TextRoomView: View {
     // MARK: Body
 
     var body: some View {
-        VStack(spacing: 0) {
-            messageList
-            banners
-            ChatComposer(isSendBlocked: isSendBlocked,
-                         blockedReason: blockedReason,
-                         placeholder: String(localized: "Message"),
-                         replyContext: replyingToID.map { replyPreview(for: $0) },
-                         onCancelReply: { withAnimation(.snappy) { replyingToID = nil } },
-                         conversationLanguage: translateLanguage,
-                         onSend: send,
-                         onImage: sendImage,
-                         onAudio: sendAudio,
-                         onTyping: notifyTyping)
-        }
+        messageList
+        // The composer floats over the thread, Messages style: the messages
+        // scroll on under the glass.
+        .modifier(BottomBar {
+            VStack(spacing: 8) {
+                banners
+                ChatComposer(isSendBlocked: isSendBlocked,
+                             blockedReason: blockedReason,
+                             placeholder: String(localized: "Message"),
+                             replyContext: replyingToID.map { replyPreview(for: $0) },
+                             onCancelReply: { withAnimation(.snappy) { replyingToID = nil } },
+                             conversationLanguage: translateLanguage,
+                             onSend: send,
+                             onImage: sendImage,
+                             onAudio: sendAudio,
+                             onTyping: notifyTyping)
+            }
+        })
         .appBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for:.navigationBar)
@@ -371,19 +375,33 @@ struct TextRoomView: View {
                 .fluidScrollSource(fluid, enabled: !reduceMotion)
                 .scrollDismissesKeyboard(.interactively)
                 .onScrollGeometryChange(for: Bool.self) { geo in
+                    // visibleRect is the scroll view's bounds in content
+                    // space; containerSize is not, once a safe-area bar
+                    // floats over the thread (iOS 26 leaves the bar out).
                     let distanceFromBottom = geo.contentSize.height + geo.contentInsets.bottom
-                        - (geo.contentOffset.y + geo.containerSize.height)
+                        - geo.visibleRect.maxY
                     return distanceFromBottom > Self.jumpButtonThreshold
                 } action: { _, away in
                     withAnimation(.snappy) { isAwayFromBottom = away }
                 }
                 .onScrollGeometryChange(for: ThreadFit.self) { geo in
-                    let visible = geo.containerSize.height - geo.contentInsets.top - geo.contentInsets.bottom
+                    let visible = geo.visibleRect.height - geo.contentInsets.top - geo.contentInsets.bottom
+                    let distanceFromBottom = geo.contentSize.height + geo.contentInsets.bottom
+                        - geo.visibleRect.maxY
                     return ThreadFit(fits: geo.contentSize.height <= visible + 1,
-                                     offTop: abs(geo.contentOffset.y + geo.contentInsets.top) > 1)
+                                     offTop: abs(geo.contentOffset.y + geo.contentInsets.top) > 1,
+                                     bottomInset: geo.contentInsets.bottom.rounded(),
+                                     nearBottom: distanceFromBottom < 40)
                 } action: { old, new in
                     threadFits = new.fits
-                    if new.fits, new.offTop, isScrollIdle {
+                    if old.bottomInset != new.bottomInset, !new.fits, old.nearBottom || old.fits {
+                        // The floating composer changes the insets, not the
+                        // size (keyboard, reply bar, banner), so the size
+                        // anchor doesn't fire: keep the newest message in view.
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                        }
+                    } else if new.fits, new.offTop, isScrollIdle {
                         // A short thread got pushed off the top: put it back.
                         withAnimation(.easeOut(duration: 0.2)) {
                             proxy.scrollTo(Self.topID, anchor: .top)
@@ -700,6 +718,8 @@ struct TextRoomView: View {
                     Task { await kad.acceptKeyChange(phone: phone) }
                 }
             )
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .padding(.horizontal, 16)
         } else if group?.isActive == false {
             inlineNote(icon: "rectangle.portrait.and.arrow.right",
                        text: String(localized: "You left this group."),
@@ -735,11 +755,17 @@ struct TextRoomView: View {
                 showSaveContact = true
             } label: {
                 Label("Save Contact", systemImage: "person.crop.circle.badge.plus")
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 16)
+                    .frame(minHeight: 40)
+                    .glassPill(interactive: true)
+                    .contentShape(Capsule())
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
             .disabled(savingContact)
-            .background(Palette.surface)
         }
     }
 
@@ -757,11 +783,11 @@ struct TextRoomView: View {
             Image(systemName: icon)
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
         .padding(.vertical, 8)
+        .glassPill()
+        .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.surface)
-        .overlay(alignment: .top) { Divider() }
         .accessibilityElement(children: .combine)
     }
 
@@ -838,6 +864,8 @@ struct TextRoomView: View {
 private struct ThreadFit: Equatable {
     var fits: Bool
     var offTop: Bool
+    var bottomInset: CGFloat
+    var nearBottom: Bool
 }
 
 // MARK: - Swipe rows
@@ -920,6 +948,19 @@ private struct TopBar<Bar: View>: ViewModifier {
                 .scrollEdgeEffectStyle(.soft, for: .top)
         } else {
             content.safeAreaInset(edge: .top) { bar }
+        }
+    }
+}
+
+private struct BottomBar<Bar: View>: ViewModifier {
+    @ViewBuilder let bar: Bar
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .safeAreaBar(edge: .bottom, spacing: 0) { bar }
+                .scrollEdgeEffectStyle(.soft, for: .bottom)
+        } else {
+            content.safeAreaInset(edge: .bottom, spacing: 0) { bar }
         }
     }
 }
