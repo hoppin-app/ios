@@ -79,21 +79,19 @@ struct TextRoomView: View {
     /// Which card is in front of each photo stack, by the stack's row id.
     @State private var albumFront: [String: Int] = [:]
     @State private var fluid = FluidScrollModel()
-    /// Scrolled up into older messages: show the jump-to-latest button.
-    @State private var isAwayFromBottom = false
-    /// The very end of the thread is on screen. Ground truth for "at the
-    /// newest message": the distance check above uses the thread's height,
-    /// which a lazy list only estimates and can be off by hundreds of points.
-    @State private var isEndVisible = true
+    /// What the jump-to-latest button needs to know. Only the button reads
+    /// it, so scrolling past the threshold redraws the button, not the chat.
+    @State private var jump = JumpButtonState()
     /// The whole thread fits on screen. Short threads stay pinned to the
     /// top; only a thread that overflows is kept scrolled to its newest end.
     @State private var threadFits = false
-    /// No drag or fling in progress, so the list may be moved for the user.
-    @State private var isScrollIdle = true
-    /// The reader has touched the thread since it opened.
-    @State private var hasScrolled = false
-    /// Drives the jump-to-latest button. Scrolling to the bottom edge works
-    /// even when the lazy list has only estimated the rows in between,
+    /// Read only inside scroll callbacks and never drawn, so they live
+    /// outside SwiftUI state: flipping them must not redraw the chat.
+    @State private var scrollFlags = ScrollFlags()
+    /// The thread's rows, worked out once per change to its messages.
+    @State private var layoutCache = ThreadLayoutCache()
+    /// Every jump to the newest (or oldest) message. Scrolling to an edge
+    /// works even when the lazy list has only estimated the rows in between,
     /// where scrolling to the bottom marker by id did nothing.
     @State private var scrollPosition = ScrollPosition()
     /// Translated messages the user flipped back to the original text.
@@ -171,7 +169,7 @@ struct TextRoomView: View {
     /// Incoming group messages that open a run: the first from a sender
     /// after someone else spoke or a new day began. Only these carry the
     /// sender's name and photo; the rest of the run sits under them.
-    private var runStarts: Set<String> {
+    private static func runStarts(in messages: [StoredMessage], isGroup: Bool) -> Set<String> {
         guard isGroup else { return [] }
         var out: Set<String> = []
         var previous: StoredMessage?
@@ -188,7 +186,7 @@ struct TextRoomView: View {
         return out
     }
 
-    private var rows: [ChatRowItem] {
+    private static func rows(for messages: [StoredMessage]) -> [ChatRowItem] {
         var out: [ChatRowItem] = []
         var lastDay: Date?
         let calendar = Calendar.current
@@ -208,9 +206,9 @@ struct TextRoomView: View {
                 out.append(.day(day))
                 lastDay = day
             }
-            if Self.canStack(message) {
+            if canStack(message) {
                 if let last = photos.last,
-                   !Self.belongTogether(last, message) || photos.count >= Self.albumMaxPhotos {
+                   !belongTogether(last, message) || photos.count >= albumMaxPhotos {
                     flushPhotos()
                 }
                 photos.append(message)
@@ -239,11 +237,23 @@ struct TextRoomView: View {
             && b.timestamp.timeIntervalSince(a.timestamp) <= albumGap
     }
 
-    private func albumID(containing messageID: String) -> String? {
-        for case .album(let photos) in rows where photos.contains(where: { $0.id == messageID }) {
-            return photos[0].id
+    /// Rows, group runs, sender changes and which stack each photo sits in,
+    /// from one pass each over the thread. Cached: every redraw used to redo
+    /// them all, and the sender changes once per row.
+    private var layout: ThreadLayout {
+        let messages = messages
+        let isGroup = isGroup
+        return layoutCache.layout(for: messages, isGroup: isGroup) {
+            let rows = Self.rows(for: messages)
+            var albumIDs: [String: String] = [:]
+            for case .album(let photos) in rows {
+                for photo in photos { albumIDs[photo.id] = photos[0].id }
+            }
+            return ThreadLayout(rows: rows,
+                                runStarts: Self.runStarts(in: messages, isGroup: isGroup),
+                                senderChanges: Self.senderChanges(in: messages),
+                                albumIDs: albumIDs)
         }
-        return nil
     }
 
     /// Reachable directly on the local network right now.
@@ -403,21 +413,21 @@ struct TextRoomView: View {
                             emptyThread
                         }
 
-                        let runStarts = runStarts
-                        ForEach(rows) { row in
+                        let layout = layout
+                        ForEach(layout.rows) { row in
                             switch row {
                             case .day(let date):
                                 DaySeparator(date: date)
                             case .message(let message):
                                 swipeableRow(for: message,
-                                             startsRun: runStarts.contains(message.id))
-                                .padding(.top, senderChanges.contains(message.id) ? 10 : 0)
+                                             startsRun: layout.runStarts.contains(message.id))
+                                .padding(.top, layout.senderChanges.contains(message.id) ? 10 : 0)
                                     .fluidScrollRow(fluid)
                                     .id(message.id)
                             case .album(let photos):
                                 albumRow(for: photos,
-                                         startsRun: runStarts.contains(photos[0].id))
-                                .padding(.top, senderChanges.contains(photos[0].id) ? 10 : 0)
+                                         startsRun: layout.runStarts.contains(photos[0].id))
+                                .padding(.top, layout.senderChanges.contains(photos[0].id) ? 10 : 0)
                                     .fluidScrollRow(fluid)
                                     .id(row.id)
                             }
@@ -433,7 +443,7 @@ struct TextRoomView: View {
                             .frame(height: 1)
                             .id(Self.bottomID)
                             .onScrollVisibilityChange(threshold: 0.01) { visible in
-                                withAnimation(.snappy) { isEndVisible = visible }
+                                withAnimation(.snappy) { jump.isEndVisible = visible }
                             }
                     }
                     .padding(.vertical, 12)
@@ -456,7 +466,7 @@ struct TextRoomView: View {
                         - geo.visibleRect.maxY
                     return distanceFromBottom > Self.jumpButtonThreshold
                 } action: { _, away in
-                    withAnimation(.snappy) { isAwayFromBottom = away }
+                    withAnimation(.snappy) { jump.isAwayFromBottom = away }
                 }
                 .onScrollGeometryChange(for: ThreadFit.self) { geo in
                     let visible = geo.visibleRect.height - geo.contentInsets.top - geo.contentInsets.bottom
@@ -467,67 +477,71 @@ struct TextRoomView: View {
                                      bottomInset: geo.contentInsets.bottom.rounded(),
                                      nearBottom: distanceFromBottom < 40)
                 } action: { old, new in
-                    threadFits = new.fits
-                    if old.bottomInset != new.bottomInset, !new.fits, old.nearBottom || old.fits,
-                       isScrollIdle {
+                    if threadFits != new.fits { threadFits = new.fits }
+                    if new.nearBottom {
+                        scrollFlags.followsBottom = true
+                    } else if !scrollFlags.isIdle {
+                        // The reader scrolled away from the newest message.
+                        scrollFlags.followsBottom = false
+                    }
+                    if old.bottomInset != new.bottomInset, !new.fits,
+                       scrollFlags.followsBottom || old.fits, scrollFlags.isIdle {
                         // The floating composer changes the insets, not the
                         // size (keyboard, reply bar, banner), so the size
                         // anchor doesn't fire: keep the newest message in view.
                         // Never mid-scroll, or it yanks the thread away from
                         // the reader's finger.
                         withAnimation(.easeOut(duration: 0.2)) {
-                            proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                            scrollPosition.scrollTo(edge: .bottom)
                         }
-                    } else if new.fits, new.offTop, isScrollIdle {
+                    } else if new.fits, new.offTop, scrollFlags.isIdle {
                         // A short thread got pushed off the top: put it back.
                         withAnimation(.easeOut(duration: 0.2)) {
-                            proxy.scrollTo(Self.topID, anchor: .top)
+                            scrollPosition.scrollTo(edge: .top)
                         }
                     } else if old.fits, !new.fits {
                         // Just grew past the screen (a new message): show the end.
                         withAnimation(.easeOut(duration: 0.2)) {
-                            proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                            scrollPosition.scrollTo(edge: .bottom)
                         }
                     }
                 }
                 .onScrollPhaseChange { _, phase in
-                    isScrollIdle = phase == .idle
-                    if phase == .interacting { hasScrolled = true }
+                    // Our own animated scrolls count as idle: only the
+                    // reader's finger (or its fling) must not be fought.
+                    scrollFlags.isIdle = !(phase == .tracking || phase == .interacting
+                                           || phase == .decelerating)
+                    if phase == .interacting { scrollFlags.hasScrolled = true }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if isAwayFromBottom && !isEndVisible {
-                        jumpToLatestButton {
-                            withAnimation(.easeOut(duration: 0.3)) {
-                                scrollPosition.scrollTo(edge: .bottom)
-                            }
+                    JumpToLatestButton(state: jump) {
+                        withAnimation(.easeOut(duration: 0.3)) {
+                            scrollPosition.scrollTo(edge: .bottom)
                         }
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 12)
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
                 .task(id: conversationID) {
                     await Task.yield()
-                    scrollToBottom(proxy)
+                    scrollToBottom()
                     try? await Task.sleep(for: .milliseconds(150))
                     // On a cold first load this can run late, after the
                     // reader has started scrolling: leave them where they are.
-                    guard !hasScrolled else { return }
-                    scrollToBottom(proxy)
+                    guard !scrollFlags.hasScrolled else { return }
+                    scrollToBottom()
                 }
                 .onChange(of: messages.last?.id) { _, id in
                     guard id != nil else { return }
-                    withAnimation(.easeOut(duration: 0.2)) { scrollToBottom(proxy) }
+                    withAnimation(.easeOut(duration: 0.2)) { scrollToBottom() }
                 }
                 .onChange(of: scrollTarget) { _, id in
                     guard let id else { return }
                     // A photo inside a stack scrolls to the stack.
-                    let rowID = albumID(containing: id) ?? id
+                    let rowID = layout.albumIDs[id] ?? id
                     withAnimation { proxy.scrollTo(rowID, anchor: .center) }
                     scrollTarget = nil
                 }
                 .onChange(of: isTyping) { _, typing in
-                    if typing { scrollToBottom(proxy) }
+                    if typing { scrollToBottom() }
                 }
                 .modifier(TopBar {
                     ChatHeader(title: title,
@@ -550,29 +564,12 @@ struct TextRoomView: View {
     
     /// Scrolls to the newest message, but only when the thread is longer than
     /// the screen: on a short thread it would push the messages down.
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+    private func scrollToBottom() {
         guard !threadFits else { return }
-        proxy.scrollTo(Self.bottomID, anchor: .bottom)
+        scrollPosition.scrollTo(edge: .bottom)
     }
 
-    private func jumpToLatestButton(action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: "chevron.down")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Palette.ink)
-                .frame(width: 44, height: 44)
-                .background {
-                    Circle()
-                        .fill(Palette.surface)
-                        .shadow(color: Palette.shadow, radius: 10, y: 4)
-                }
-                .overlay(Circle().stroke(Palette.hairline, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text("Jump to latest messages"))
-    }
-
-    private var senderChanges: Set<String> {
+    private static func senderChanges(in messages: [StoredMessage]) -> Set<String> {
         var out: Set<String> = []
         var previous: StoredMessage?
         for message in messages {
@@ -1088,6 +1085,93 @@ private struct BottomBar<Bar: View>: ViewModifier {
                 .scrollEdgeEffectStyle(.soft, for: .bottom)
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) { bar }
+        }
+    }
+}
+
+// MARK: - Thread layout
+
+/// The thread as rows, with the facts the rows need, worked out together.
+private struct ThreadLayout {
+    let rows: [ChatRowItem]
+    /// Group messages that carry their sender's name and photo.
+    let runStarts: Set<String>
+    /// Messages where the other side starts talking, which get extra space.
+    let senderChanges: Set<String>
+    /// The stack each stacked photo sits in, by message id.
+    let albumIDs: [String: String]
+}
+
+/// Keeps the last layout and the messages it came from. Comparing the
+/// messages is cheap when they haven't changed (the arrays share storage),
+/// so the layout is only rebuilt when the thread really changes.
+private final class ThreadLayoutCache {
+    private var source: [StoredMessage]?
+    private var isGroup = false
+    private var layout: ThreadLayout?
+
+    func layout(for messages: [StoredMessage], isGroup: Bool,
+                make: () -> ThreadLayout) -> ThreadLayout {
+        if let layout, self.isGroup == isGroup, source == messages { return layout }
+        let fresh = make()
+        source = messages
+        self.isGroup = isGroup
+        layout = fresh
+        return fresh
+    }
+}
+
+// MARK: - Scroll state
+
+/// Scroll facts for callbacks only. A plain class, so writing them never
+/// redraws anything.
+private final class ScrollFlags {
+    /// No drag or fling in progress, so the list may be moved for the user.
+    var isIdle = true
+    /// The newest message was in view and the reader hasn't scrolled away
+    /// since. Survives our own scrolls, so a bar that grows over several
+    /// frames (the attachment panel) keeps the thread following it.
+    var followsBottom = true
+    /// The reader has touched the thread since it opened.
+    var hasScrolled = false
+}
+
+@Observable
+private final class JumpButtonState {
+    /// Scrolled up into older messages.
+    var isAwayFromBottom = false
+    /// The very end of the thread is on screen. Ground truth for "at the
+    /// newest message": the distance check uses the thread's height, which
+    /// a lazy list only estimates and can be off by hundreds of points.
+    var isEndVisible = true
+
+    var isShown: Bool { isAwayFromBottom && !isEndVisible }
+}
+
+/// Its own view, so only it reads the jump state and only it redraws.
+private struct JumpToLatestButton: View {
+    let state: JumpButtonState
+    let action: () -> Void
+
+    var body: some View {
+        if state.isShown {
+            Button(action: action) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .frame(width: 44, height: 44)
+                    .background {
+                        Circle()
+                            .fill(Palette.surface)
+                            .shadow(color: Palette.shadow, radius: 10, y: 4)
+                    }
+                    .overlay(Circle().stroke(Palette.hairline, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Jump to latest messages"))
+            .padding(.trailing, 16)
+            .padding(.bottom, 12)
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
         }
     }
 }

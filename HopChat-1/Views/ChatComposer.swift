@@ -565,29 +565,45 @@ struct ChatComposer: View {
             libraryPhotos = []
         }
 
-        var failed = 0
-        var raws: [Data] = []
-        for item in items.prefix(AttachmentPanel.maxPhotos) {
-            do {
-                if let data = try await item.loadTransferable(type: Data.self), !data.isEmpty {
-                    raws.append(data)
-                } else {
-                    Log.ui.error("PhotosPicker returned no data")
-                    failed += 1
+        // Load all at once (each may wait on iCloud), then shrink all at
+        // once; send in the order they were picked.
+        let picked = Array(items.prefix(AttachmentPanel.maxPhotos))
+        let raws = await withTaskGroup(of: (Int, Data?).self) { group in
+            for (index, item) in picked.enumerated() {
+                group.addTask {
+                    do {
+                        if let data = try await item.loadTransferable(type: Data.self), !data.isEmpty {
+                            return (index, data)
+                        }
+                        Log.ui.error("PhotosPicker returned no data")
+                    } catch {
+                        Log.ui.error("PhotosPicker load failed: \(error.localizedDescription, privacy: .public)")
+                    }
+                    return (index, nil)
                 }
-            } catch {
-                Log.ui.error("PhotosPicker load failed: \(error.localizedDescription, privacy: .public)")
-                failed += 1
             }
+            var out = [Data?](repeating: nil, count: picked.count)
+            for await (index, data) in group { out[index] = data }
+            return out
         }
         closeAttachments()
 
-        for raw in raws {
-            let prepared = await Task.detached(priority: .userInitiated) {
-                ImageDownscaler.prepareForSending(raw)
-            }.value
-            if let prepared {
-                onImage(prepared)
+        let prepared = await withTaskGroup(of: (Int, Data?).self) { group in
+            for (index, raw) in raws.enumerated() {
+                guard let raw else { continue }
+                group.addTask(priority: .userInitiated) {
+                    (index, ImageDownscaler.prepareForSending(raw))
+                }
+            }
+            var out = [Data?](repeating: nil, count: raws.count)
+            for await (index, jpeg) in group { out[index] = jpeg }
+            return out
+        }
+
+        var failed = 0
+        for jpeg in prepared {
+            if let jpeg {
+                onImage(jpeg)
             } else {
                 failed += 1
             }
@@ -612,7 +628,9 @@ nonisolated enum ImageDownscaler {
     /// Returns JPEG data guaranteed to satisfy both limits, or `nil` when the
     /// input can't be decoded (or can't be squeezed small enough at all).
     static func prepareForSending(_ data: Data) -> Data? {
-        guard let image = UIImage(data: data) else { return nil }
+        // Decoded straight at the sending size, upright: a 12 MP photo never
+        // becomes a 48 MB bitmap on the way.
+        guard let image = LocalImageCache.downsample(data, maxPixel: maxDimension) else { return nil }
         return prepareForSending(image)
     }
 
@@ -633,8 +651,7 @@ nonisolated enum ImageDownscaler {
 
     /// Avatars: 256 px, ≤ 64 KB (contract §4). Shared with the settings screen.
     static func prepareAvatar(_ data: Data) -> Data? {
-        guard let image = UIImage(data: data) else { return nil }
-        let scaled = LocalImageCache.downscale(image, maxPixel: 256)
+        guard let scaled = LocalImageCache.downsample(data, maxPixel: 256) else { return nil }
         for quality in stride(from: 0.8, through: 0.2, by: -0.1) {
             guard let jpeg = scaled.jpegData(compressionQuality: CGFloat(quality)) else { continue }
             if jpeg.count <= ChatPayload.maxAvatarBytes { return jpeg }

@@ -66,10 +66,19 @@ struct ZoomableImageViewer<Accessory: View>: View {
         .overlay(alignment: .top) { topBar }
         .presentationBackground(.clear)
         .statusBarHidden(isZoomed)
+        .onAppear { prefetchNeighbours(of: page) }
         .onChange(of: page) { _, newPage in
             isZoomed = false
             pull = 0
             onPageChange(newPage)
+            prefetchNeighbours(of: newPage)
+        }
+    }
+
+    /// Decodes the photos either side, so a swipe lands on a sharp one.
+    private func prefetchNeighbours(of index: Int) {
+        for neighbour in [index - 1, index + 1] where urls.indices.contains(neighbour) {
+            LocalImageCache.shared.prefetch(urls[neighbour], maxPixel: ZoomablePhotoPage.maxPixel)
         }
     }
 
@@ -142,7 +151,25 @@ private struct ZoomablePhotoPage: View {
     let onPull: (CGFloat) -> Void
     let onDismiss: () -> Void
 
+    /// Sent photos are at most 1600 px, so this is the whole photo.
+    static let maxPixel: CGFloat = 2400
+    /// The size the chat already decoded, used until the sharp copy is in.
+    private static let chatPixel: CGFloat = 900
+
     @State private var image: UIImage?
+
+    init(url: URL, onZoomChange: @escaping (Bool) -> Void,
+         onPull: @escaping (CGFloat) -> Void, onDismiss: @escaping () -> Void) {
+        self.url = url
+        self.onZoomChange = onZoomChange
+        self.onPull = onPull
+        self.onDismiss = onDismiss
+        // Open on whatever is already in memory, so the zoom lands on a
+        // photo, not a spinner.
+        let cache = LocalImageCache.shared
+        _image = State(initialValue: cache.cached(at: url, maxPixel: Self.maxPixel)
+                       ?? cache.cached(at: url, maxPixel: Self.chatPixel))
+    }
 
     var body: some View {
         ZStack {
@@ -156,7 +183,11 @@ private struct ZoomablePhotoPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: url) { image = await LocalImageCache.shared.image(at: url, maxPixel: 2400) }
+        .task(id: url) {
+            if let sharp = await LocalImageCache.shared.image(at: url, maxPixel: Self.maxPixel) {
+                image = sharp
+            }
+        }
     }
 }
 
@@ -177,6 +208,7 @@ private struct ZoomableImage: UIViewRepresentable {
     }
 
     func updateUIView(_ view: ZoomScrollView, context: Context) {
+        view.setImage(image)
         view.onZoomChange = onZoomChange
         view.onPull = onPull
         view.onDismiss = onDismiss
@@ -217,6 +249,13 @@ private final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Swaps in a sharper copy of the same photo. Same shape, so the frame,
+    /// zoom and pan all stay put.
+    func setImage(_ image: UIImage) {
+        guard imageView.image !== image else { return }
+        imageView.image = image
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()

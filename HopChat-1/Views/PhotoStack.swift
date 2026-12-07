@@ -47,7 +47,12 @@ struct PhotoStack: View {
         let fanned = CGFloat(min(count, Self.visibleDepth + 1) - 1) * Self.peek
         ZStack(alignment: fansLeft ? .trailing : .leading) {
             ForEach(Array(urls.enumerated()), id: \.offset) { index, url in
-                card(url: url, depth: depth(of: index))
+                // An album holds up to ten photos; the ones hidden behind
+                // the last visible card aren't built (or decoded) at all.
+                let depth = depth(of: index)
+                if depth <= Self.visibleDepth {
+                    card(url: url, depth: depth)
+                }
             }
         }
         .frame(width: Self.cardSize.width + fanned + 8,
@@ -70,7 +75,9 @@ struct PhotoStack: View {
         Button {
             onTap(url)
         } label: {
-            CachedFileImage(url: url, maxPixel: 900)
+            // The front card and the next one up are shown whole; the cards
+            // further back only peek out, dimmed and smaller.
+            CachedFileImage(url: url, maxPixel: depth <= 1 ? 900 : 600)
                 .frame(width: Self.cardSize.width, height: Self.cardSize.height)
                 .background(Palette.surfaceSunken)
                 .clipShape(shape)
@@ -94,7 +101,6 @@ struct PhotoStack: View {
         .rotationEffect(.degrees(isFront ? Double(dragX / 18) : Double(direction * shown * 3)),
                         anchor: .bottom)
         .offset(x: isFront ? dragX : direction * shown * Self.peek)
-        .opacity(depth > Self.visibleDepth ? 0 : 1)
         .brightness(isFront ? 0 : -0.04 * shown)
         .zIndex(Double(-depth))
     }
