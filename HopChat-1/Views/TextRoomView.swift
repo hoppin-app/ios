@@ -829,11 +829,11 @@ struct TextRoomView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .padding(.horizontal, 16)
-        } else if group?.isActive == false {
+        } /*else if group?.isActive == false {
             inlineNote(icon: "rectangle.portrait.and.arrow.right",
                        text: String(localized: "You left this group."),
                        tint: .secondary)
-        } else if !isEncryptionReady {
+        }*/ else if !isEncryptionReady {
             inlineNote(icon: "lock.trianglebadge.exclamationmark",
                        text: String(localized: "Can't encrypt yet: verifying \(title)'s keys."),
                        tint: Palette.warn)
@@ -905,7 +905,7 @@ struct TextRoomView: View {
             return String(localized: "Review the security code change before sending.")
         }
         if group?.isActive == false {
-            return String(localized: "You can't send messages to a group you've left.")
+            return String(localized: "You left left this group.")
         }
         return nil
     }
