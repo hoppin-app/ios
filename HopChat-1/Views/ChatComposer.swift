@@ -2,17 +2,7 @@
 //  ChatComposer.swift
 //  HopChat-1
 //
-//  The message input bar: a growing multi-line field, a photo picker, and a
-//  send button.
-//
-//  Two hard rules live here:
-//   • Images are downscaled to ≤ 1600 px on the long edge and ≤ 600 KB of JPEG
-//     *before* they reach `KademliaService.sendImage`. The transport rejects
-//     anything larger (`ChatPayload.maxImageBytes`), so silently over-sized
-//     picks would just vanish.
-//   • Compression happens off the main actor; a 12-megapixel photo must not
-//     stall the UI.
-//
+
 
 import SwiftUI
 import PhotosUI
@@ -49,6 +39,10 @@ struct ChatComposer: View {
 
     @FocusState private var isFocused: Bool
     @State private var pickerItem: PhotosPickerItem?
+    @State private var showAttachments = false
+    @State private var attachmentPage: AttachmentPanel.Page = .menu
+    @State private var showAllPhotos = false
+    @State private var showCamera = false
     @State private var isPreparingImage = false
     @State private var imageError: String?
     @State private var lastTypingPing: Date = .distantPast
@@ -116,6 +110,27 @@ struct ChatComposer: View {
                 suggestionBar(suggestion)
             }
 
+            if showAttachments {
+                AttachmentPanel(page: $attachmentPage,
+                                pickerItem: $pickerItem,
+                                canRecord: !isSendBlocked && !voice.isRequestingPermission,
+                                onCamera: {
+                                    closeAttachments()
+                                    showCamera = true
+                                },
+                                onAllPhotos: {
+                                    closeAttachments()
+                                    showAllPhotos = true
+                                },
+                                onVoice: {
+                                    closeAttachments()
+                                    Task { await voice.start() }
+                                })
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .transition(.scale(scale: 0.2, anchor: .bottomLeading).combined(with: .opacity))
+            }
+
             Group {
                 if voice.isRecording || voice.recording != nil {
                     voiceRow
@@ -146,7 +161,21 @@ struct ChatComposer: View {
         }
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }
+            closeAttachments()
             Task { await prepare(item) }
+        }
+        .onChange(of: isFocused) { _, focused in
+            // Typing takes the room back from the panel.
+            if focused { closeAttachments() }
+        }
+        .photosPicker(isPresented: $showAllPhotos, selection: $pickerItem,
+                      matching: .images, photoLibrary: .shared())
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { image in
+                showCamera = false
+                if let image { Task { await prepare(image) } }
+            }
+            .ignoresSafeArea()
         }
         .onChange(of: typingSuggestionsEnabled) { _, enabled in
             if !enabled { clearSuggestion() } else { scheduleSuggestion(for: text) }
@@ -178,13 +207,24 @@ struct ChatComposer: View {
     /// there is text).
     private var composeRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
+            Button {
+                if showAttachments {
+                    closeAttachments()
+                } else {
+                    isFocused = false
+                    attachmentPage = .menu
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        showAttachments = true
+                    }
+                }
+            } label: {
                 Group {
                     if isPreparingImage {
                         ProgressView()
                     } else {
                         Image(systemName: "plus")
                             .font(.title3.weight(.medium))
+                            .rotationEffect(.degrees(showAttachments ? 45 : 0))
                     }
                 }
                 .foregroundStyle(.primary)
@@ -194,7 +234,7 @@ struct ChatComposer: View {
             }
             .buttonStyle(.plain)
             .disabled(isSendBlocked || isPreparingImage)
-            .accessibilityLabel(Text("Send a photo"))
+            .accessibilityLabel(Text(showAttachments ? "Close attachments" : "Add a photo or voice message"))
 
             HStack(alignment: .bottom, spacing: 4) {
                 TextField(placeholder, text: $text, axis: .vertical)
@@ -480,7 +520,29 @@ struct ChatComposer: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
+    private func closeAttachments() {
+        guard showAttachments else { return }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
+            showAttachments = false
+        }
+    }
+
     // MARK: Photo handling
+
+    /// A photo straight from the camera.
+    private func prepare(_ image: UIImage) async {
+        isPreparingImage = true
+        imageError = nil
+        defer { isPreparingImage = false }
+        let prepared = await Task.detached(priority: .userInitiated) {
+            ImageDownscaler.prepareForSending(image)
+        }.value
+        guard let prepared else {
+            imageError = String(localized: "That photo couldn't be prepared for sending.")
+            return
+        }
+        onImage(prepared)
+    }
 
     private func prepare(_ item: PhotosPickerItem) async {
         isPreparingImage = true
