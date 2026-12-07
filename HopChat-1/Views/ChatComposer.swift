@@ -2,17 +2,7 @@
 //  ChatComposer.swift
 //  HopChat-1
 //
-//  The message input bar: a growing multi-line field, a photo picker, and a
-//  send button.
-//
-//  Two hard rules live here:
-//   • Images are downscaled to ≤ 1600 px on the long edge and ≤ 600 KB of JPEG
-//     *before* they reach `KademliaService.sendImage`. The transport rejects
-//     anything larger (`ChatPayload.maxImageBytes`), so silently over-sized
-//     picks would just vanish.
-//   • Compression happens off the main actor; a 12-megapixel photo must not
-//     stall the UI.
-//
+
 
 import SwiftUI
 import PhotosUI
@@ -48,7 +38,14 @@ struct ChatComposer: View {
     var onTyping: () -> Void = {}
 
     @FocusState private var isFocused: Bool
-    @State private var pickerItem: PhotosPickerItem?
+    /// Photos ticked in the inline grid, sent together with its Send button.
+    @State private var selectedPhotos: [PhotosPickerItem] = []
+    /// Photos picked in the full library sheet, sent as soon as it closes.
+    @State private var libraryPhotos: [PhotosPickerItem] = []
+    @State private var showAttachments = false
+    @State private var attachmentPage: AttachmentPanel.Page = .menu
+    @State private var showAllPhotos = false
+    @State private var showCamera = false
     @State private var isPreparingImage = false
     @State private var imageError: String?
     @State private var lastTypingPing: Date = .distantPast
@@ -116,6 +113,29 @@ struct ChatComposer: View {
                 suggestionBar(suggestion)
             }
 
+            if showAttachments {
+                AttachmentPanel(page: $attachmentPage,
+                                selection: $selectedPhotos,
+                                isSending: isPreparingImage,
+                                onSendSelection: {
+                                    let items = selectedPhotos
+                                    Task { await prepare(items) }
+                                },
+                                sendFill: BubbleColor.color(from: bubbleHex),
+                                sendText: BubbleColor.textColor(from: bubbleHex),
+                                onCamera: {
+                                    closeAttachments()
+                                    showCamera = true
+                                },
+                                onAllPhotos: {
+                                    closeAttachments()
+                                    showAllPhotos = true
+                                })
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .transition(.scale(scale: 0.2, anchor: .bottomLeading).combined(with: .opacity))
+            }
+
             Group {
                 if voice.isRecording || voice.recording != nil {
                     voiceRow
@@ -128,7 +148,8 @@ struct ChatComposer: View {
             .padding(.bottom, 6)
 
             if let blockedReason, isSendBlocked {
-                floatingNote(Text(blockedReason).font(.caption).foregroundStyle(.secondary))
+                floatingNote(Text(blockedReason).font(.caption).foregroundStyle(.secondary),
+                             alignment: .center)
                     .padding(.bottom, 4)
             }
         }
@@ -144,9 +165,24 @@ struct ChatComposer: View {
         .onChange(of: replyContext?.messageID) { _, id in
             if id != nil { isFocused = true }
         }
-        .onChange(of: pickerItem) { _, item in
-            guard let item else { return }
-            Task { await prepare(item) }
+        .onChange(of: libraryPhotos) { _, items in
+            guard !items.isEmpty else { return }
+            Task { await prepare(items) }
+        }
+        .onChange(of: isFocused) { _, focused in
+            // Typing takes the room back from the panel.
+            if focused { closeAttachments() }
+        }
+        .photosPicker(isPresented: $showAllPhotos, selection: $libraryPhotos,
+                      maxSelectionCount: AttachmentPanel.maxPhotos,
+                      selectionBehavior: .ordered,
+                      matching: .images, photoLibrary: .shared())
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { image in
+                showCamera = false
+                if let image { Task { await prepare(image) } }
+            }
+            .ignoresSafeArea()
         }
         .onChange(of: typingSuggestionsEnabled) { _, enabled in
             if !enabled { clearSuggestion() } else { scheduleSuggestion(for: text) }
@@ -178,13 +214,24 @@ struct ChatComposer: View {
     /// there is text).
     private var composeRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
+            Button {
+                if showAttachments {
+                    closeAttachments()
+                } else {
+                    isFocused = false
+                    attachmentPage = .menu
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        showAttachments = true
+                    }
+                }
+            } label: {
                 Group {
                     if isPreparingImage {
                         ProgressView()
                     } else {
                         Image(systemName: "plus")
                             .font(.title3.weight(.medium))
+                            .rotationEffect(.degrees(showAttachments ? 45 : 0))
                     }
                 }
                 .foregroundStyle(.primary)
@@ -194,7 +241,7 @@ struct ChatComposer: View {
             }
             .buttonStyle(.plain)
             .disabled(isSendBlocked || isPreparingImage)
-            .accessibilityLabel(Text("Send a photo"))
+            .accessibilityLabel(Text(showAttachments ? "Close attachments" : "Add a photo or voice message"))
 
             HStack(alignment: .bottom, spacing: 4) {
                 TextField(placeholder, text: $text, axis: .vertical)
@@ -343,13 +390,13 @@ struct ChatComposer: View {
     private static let barHeight: CGFloat = 44
 
     /// Small text that floats over the thread, so it gets its own glass.
-    private func floatingNote(_ content: some View) -> some View {
+    private func floatingNote(_ content: some View, alignment: Alignment = .leading) -> some View {
         content
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .glassPill()
             .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: alignment)
     }
 
     // MARK: Suggestion bar
@@ -480,31 +527,93 @@ struct ChatComposer: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
+    private func closeAttachments() {
+        guard showAttachments else { return }
+        selectedPhotos = []
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
+            showAttachments = false
+        }
+    }
+
     // MARK: Photo handling
 
-    private func prepare(_ item: PhotosPickerItem) async {
+    /// A photo straight from the camera.
+    private func prepare(_ image: UIImage) async {
         isPreparingImage = true
         imageError = nil
-        defer {
-            isPreparingImage = false
-            pickerItem = nil
-        }
-
-        guard let raw = try? await item.loadTransferable(type: Data.self), !raw.isEmpty else {
-            imageError = String(localized: "That photo couldn't be loaded.")
-            Log.ui.error("PhotosPicker returned no data")
-            return
-        }
-
+        defer { isPreparingImage = false }
         let prepared = await Task.detached(priority: .userInitiated) {
-            ImageDownscaler.prepareForSending(raw)
+            ImageDownscaler.prepareForSending(image)
         }.value
-
         guard let prepared else {
             imageError = String(localized: "That photo couldn't be prepared for sending.")
             return
         }
         onImage(prepared)
+    }
+
+    /// Library photos, sent one after another in the order they were picked.
+    /// All of them are loaded before the panel closes: closing it removes the
+    /// inline picker, and a photo still loading there (iCloud) would be lost.
+    private func prepare(_ items: [PhotosPickerItem]) async {
+        guard !isPreparingImage else { return }
+        isPreparingImage = true
+        imageError = nil
+        defer {
+            isPreparingImage = false
+            selectedPhotos = []
+            libraryPhotos = []
+        }
+
+        // Load all at once (each may wait on iCloud), then shrink all at
+        // once; send in the order they were picked.
+        let picked = Array(items.prefix(AttachmentPanel.maxPhotos))
+        let raws = await withTaskGroup(of: (Int, Data?).self) { group in
+            for (index, item) in picked.enumerated() {
+                group.addTask {
+                    do {
+                        if let data = try await item.loadTransferable(type: Data.self), !data.isEmpty {
+                            return (index, data)
+                        }
+                        Log.ui.error("PhotosPicker returned no data")
+                    } catch {
+                        Log.ui.error("PhotosPicker load failed: \(error.localizedDescription, privacy: .public)")
+                    }
+                    return (index, nil)
+                }
+            }
+            var out = [Data?](repeating: nil, count: picked.count)
+            for await (index, data) in group { out[index] = data }
+            return out
+        }
+        closeAttachments()
+
+        let prepared = await withTaskGroup(of: (Int, Data?).self) { group in
+            for (index, raw) in raws.enumerated() {
+                guard let raw else { continue }
+                group.addTask(priority: .userInitiated) {
+                    (index, ImageDownscaler.prepareForSending(raw))
+                }
+            }
+            var out = [Data?](repeating: nil, count: raws.count)
+            for await (index, jpeg) in group { out[index] = jpeg }
+            return out
+        }
+
+        var failed = 0
+        for jpeg in prepared {
+            if let jpeg {
+                onImage(jpeg)
+            } else {
+                failed += 1
+            }
+        }
+
+        if failed == 1 {
+            imageError = String(localized: "One photo couldn't be sent.")
+        } else if failed > 1 {
+            imageError = String(localized: "\(failed) photos couldn't be sent.")
+        }
     }
 }
 
@@ -519,7 +628,9 @@ nonisolated enum ImageDownscaler {
     /// Returns JPEG data guaranteed to satisfy both limits, or `nil` when the
     /// input can't be decoded (or can't be squeezed small enough at all).
     static func prepareForSending(_ data: Data) -> Data? {
-        guard let image = UIImage(data: data) else { return nil }
+        // Decoded straight at the sending size, upright: a 12 MP photo never
+        // becomes a 48 MB bitmap on the way.
+        guard let image = LocalImageCache.downsample(data, maxPixel: maxDimension) else { return nil }
         return prepareForSending(image)
     }
 
@@ -540,8 +651,7 @@ nonisolated enum ImageDownscaler {
 
     /// Avatars: 256 px, ≤ 64 KB (contract §4). Shared with the settings screen.
     static func prepareAvatar(_ data: Data) -> Data? {
-        guard let image = UIImage(data: data) else { return nil }
-        let scaled = LocalImageCache.downscale(image, maxPixel: 256)
+        guard let scaled = LocalImageCache.downsample(data, maxPixel: 256) else { return nil }
         for quality in stride(from: 0.8, through: 0.2, by: -0.1) {
             guard let jpeg = scaled.jpegData(compressionQuality: CGFloat(quality)) else { continue }
             if jpeg.count <= ChatPayload.maxAvatarBytes { return jpeg }

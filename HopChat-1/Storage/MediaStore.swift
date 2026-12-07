@@ -9,8 +9,32 @@
 
 import Foundation
 import CryptoKit
+import ImageIO
+import CoreGraphics
 import os
 
+
+/// A photo's upright size in pixels, read from its header only (no decode).
+nonisolated enum ImagePixelSize {
+    static func of(_ data: Data) -> CGSize? {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap(read)
+    }
+
+    static func of(fileAt url: URL) -> CGSize? {
+        CGImageSourceCreateWithURL(url as CFURL, nil).flatMap(read)
+    }
+
+    private static func read(_ source: CGImageSource) -> CGSize? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+              let height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
+              width > 0, height > 0
+        else { return nil }
+        // EXIF orientations 5–8 are rotated a quarter turn.
+        let orientation = properties[kCGImagePropertyOrientation] as? UInt32 ?? 1
+        return orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+}
 
 nonisolated struct MediaStore: Sendable {
 

@@ -248,6 +248,9 @@ struct ChatMessageBubble: View {
     var onTapReply: (String) -> Void = { _ in }
     /// Tapped the sender's photo beside an incoming group bubble.
     var onTapAvatar: () -> Void = {}
+    /// Photos sent together with this one: drawn as a swipeable card stack
+    /// instead of a bubble. `message` is then the card in front.
+    var album: PhotoAlbum? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Your bubbles' colour, from Settings › Bubble colour.
@@ -318,15 +321,7 @@ struct ChatMessageBubble: View {
                             .padding(.horizontal, isPlainImage ? 0 : 14)
                             .padding(.vertical, isPlainImage ? 0 : 10)
                     }
-                    .background(bubbleFill, in: BubbleShape(isFromMe: isMine))
-                    .clipShape(BubbleShape(isFromMe: isMine))
-                    .overlay {
-                        // Theirs sit on the page like the website's cards: a
-                        // surface with a hairline edge.
-                        if !isMine {
-                            BubbleShape(isFromMe: false).stroke(Palette.hairline, lineWidth: 1)
-                        }
-                    }
+                    .modifier(BubbleBackground(isMine: isMine, fill: bubbleFill, isBare: isAlbum))
 
                     if showsFooter || (isMine && message.status == .failed) {
                         footer
@@ -343,6 +338,7 @@ struct ChatMessageBubble: View {
                                    action: onTapAvatar))
         .modifier(VoiceMessageAction(enabled: message.kind == .audio && !message.isDeleted,
                                      isPlaying: isPlayingAudio, action: toggleAudio))
+        .modifier(AlbumAccessibility(album: isAlbum ? album : nil))
         .task(id: audioURL) {
             guard message.kind == .audio, !message.isDeleted else { return }
             prepareAudio()
@@ -375,6 +371,14 @@ struct ChatMessageBubble: View {
             .font(.body.italic())
             .foregroundStyle(isMine ? bubbleText.opacity(0.8) : .secondary)
             .fixedSize(horizontal: false, vertical: true)
+
+        } else if message.kind == .image, let album, album.urls.count > 1 {
+            PhotoStack(urls: album.urls,
+                       front: album.$front,
+                       fansLeft: isMine,
+                       onTap: onTapImage,
+                       zoomNamespace: imageTransition,
+                       zoomID: album.zoomID)
 
         } else if message.kind == .image {
             imageContent
@@ -437,9 +441,12 @@ struct ChatMessageBubble: View {
             Button {
                 onTapImage(imageURL)
             } label: {
+                // Sized from the file before it loads: a bubble that grew
+                // once its photo appeared changed the thread's height while
+                // scrolling, and the thread jumped back to the bottom.
+                let size = PhotoBubbleSize.size(for: message, url: imageURL)
                 CachedFileImage(url: imageURL, maxPixel: 900)
-                    .frame(maxWidth: 240, maxHeight: 300)
-                    .frame(minWidth: 120, minHeight: 90)
+                    .frame(width: size.width, height: size.height)
                     .clipped()
                     .modifier(ZoomSource(id: imageURL, namespace: imageTransition))
             }
@@ -499,6 +506,11 @@ struct ChatMessageBubble: View {
         message.kind == .image && !message.isDeleted
     }
 
+    /// A card stack draws its own cards, with no bubble around them.
+    private var isAlbum: Bool {
+        isPlainImage && (album?.urls.count ?? 0) > 1
+    }
+
     private var quoteFill: Color {
         isMine ? bubbleText.opacity(0.18) : Palette.surfaceSunken
     }
@@ -522,6 +534,10 @@ struct ChatMessageBubble: View {
         parts.append(isMine ? String(localized: "You") : (senderAccessibilityName ?? senderName ?? String(localized: "Them")))
         if message.isDeleted {
             parts.append(String(localized: "This message was deleted"))
+        } else if isAlbum, let album {
+            let count = album.urls.count
+            let shown = ((album.front % count) + count) % count + 1
+            parts.append(String(localized: "\(count) photos, showing \(shown) of \(count)"))
         } else if message.kind == .image {
             parts.append(String(localized: "Photo"))
         } else if message.kind == .audio {
@@ -658,6 +674,83 @@ struct BubbleShape: Shape {
 
 /// Marks a photo as where the full-screen viewer zooms out of, when the
 /// caller passed a namespace.
+/// Swipe up or down with VoiceOver to move through a card stack.
+private struct AlbumAccessibility: ViewModifier {
+    let album: PhotoAlbum?
+
+    func body(content: Content) -> some View {
+        if let album, album.urls.count > 1 {
+            let count = album.urls.count
+            content.accessibilityAdjustableAction { direction in
+                let step = direction == .decrement ? -1 : 1
+                album.front = ((album.front + step) % count + count) % count
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// The bubble shape behind a message; none behind a card stack, which also
+/// must not be clipped (its cards fan out past the front one).
+private struct BubbleBackground: ViewModifier {
+    let isMine: Bool
+    let fill: Color
+    let isBare: Bool
+
+    func body(content: Content) -> some View {
+        if isBare {
+            content
+        } else {
+            content
+                .background(fill, in: BubbleShape(isFromMe: isMine))
+                .clipShape(BubbleShape(isFromMe: isMine))
+                .overlay {
+                    // Theirs sit on the page like the website's cards: a
+                    // surface with a hairline edge.
+                    if !isMine {
+                        BubbleShape(isFromMe: false).stroke(Palette.hairline, lineWidth: 1)
+                    }
+                }
+        }
+    }
+}
+
+/// The on-screen size of a single photo bubble, from the photo's pixel size,
+/// so the bubble has its final size from its first frame.
+enum PhotoBubbleSize {
+    static let maxSize = CGSize(width: 240, height: 300)
+    static let minSize = CGSize(width: 120, height: 90)
+
+    private static let cache = NSCache<NSString, NSValue>()
+
+    /// Uses the size stored on the message; only older messages, saved
+    /// before it was recorded, read the file's header (once, then cached).
+    static func size(for message: StoredMessage, url: URL) -> CGSize {
+        if let stored = message.imageSize { return fitted(stored) }
+        let key = url.path as NSString
+        if let cached = cache.object(forKey: key) { return cached.cgSizeValue }
+        let size = fitted(ImagePixelSize.of(fileAt: url))
+        cache.setObject(NSValue(cgSize: size), forKey: key)
+        return size
+    }
+
+    /// Fits the photo's shape into the bubble's limits; very wide or tall
+    /// photos are cropped to the minimum rather than becoming slivers.
+    static func fitted(_ pixels: CGSize?) -> CGSize {
+        guard let pixels, pixels.width > 0, pixels.height > 0 else { return maxSize }
+        let aspect = pixels.width / pixels.height
+        var width = maxSize.width
+        var height = width / aspect
+        if height > maxSize.height {
+            height = maxSize.height
+            width = height * aspect
+        }
+        return CGSize(width: max(width, minSize.width).rounded(),
+                      height: max(height, minSize.height).rounded())
+    }
+}
+
 private struct ZoomSource: ViewModifier {
     let id: URL
     let namespace: Namespace.ID?
@@ -672,20 +765,32 @@ private struct ZoomSource: ViewModifier {
 
 struct FullScreenImageViewer: View {
 
-    let url: URL
+    /// One photo, or the photos of a stack to swipe through.
+    let urls: [URL]
+    var startIndex: Int = 0
+    var onPageChange: (Int) -> Void = { _ in }
 
-    @State private var saveState: SaveState = .idle
+    @State private var saveStates: [URL: SaveState] = [:]
+    @State private var current: URL?
 
     private enum SaveState: Equatable {
         case idle, saving, saved, failed(String)
     }
 
-    /// Pinch, double-tap and pan to zoom; drag down to close (see
-    /// ZoomableImageViewer). Save to Photos sits top right.
+    private func state(for url: URL) -> SaveState { saveStates[url] ?? .idle }
+
+    /// Pinch, double-tap and pan to zoom; drag down to close; swipe sideways
+    /// between photos (see ZoomableImageViewer). Save to Photos sits top
+    /// right and saves the photo showing.
     var body: some View {
-        ZoomableImageViewer(url: url) {
+        ZoomableImageViewer(urls: urls, startIndex: startIndex,
+                            onPageChange: { index in
+                                current = urls[index]
+                                onPageChange(index)
+                            }) { url in
+            let saveState = state(for: url)
             Button {
-                Task { await save() }
+                Task { await save(url) }
             } label: {
                 if saveState == .saving {
                     ProgressView().tint(.white)
@@ -701,7 +806,7 @@ struct FullScreenImageViewer: View {
             .accessibilityLabel(Text("Save to Photos"))
         }
         .overlay(alignment: .bottom) {
-            if case .failed(let message) = saveState {
+            if let current, case .failed(let message) = state(for: current) {
                 Text(message)
                     .font(.footnote)
                     .foregroundStyle(.white)
@@ -710,17 +815,20 @@ struct FullScreenImageViewer: View {
                     .background(.red.opacity(0.85))
             }
         }
+        .onAppear {
+            if current == nil, urls.indices.contains(startIndex) { current = urls[startIndex] }
+        }
     }
 
-    private func save() async {
-        saveState = .saving
+    private func save(_ url: URL) async {
+        saveStates[url] = .saving
         let result = await PhotoSaver.save(fileURL: url)
         switch result {
         case .success:
-            saveState = .saved
+            saveStates[url] = .saved
         case .failure(let message):
             Log.ui.error("Saving a photo failed: \(message, privacy: .public)")
-            saveState = .failed(message)
+            saveStates[url] = .failed(message)
         }
     }
 }

@@ -578,7 +578,8 @@ final class KademliaService: ObservableObject {
                                     imageFilename: filename,
                                     status: .pending,
                                     isFromMe: true,
-                                    replyToID: replyToID)
+                                    replyToID: replyToID,
+                                    imageSize: ImagePixelSize.of(jpeg))
         guard store.appendMessage(message) else { return }
         await deliverStoredMessage(messageID: messageID, conversationID: conversationID)
     }
@@ -1302,6 +1303,7 @@ final class KademliaService: ObservableObject {
         ensureContactExists(sender)
 
         var imageFilename: String?
+        var imageSize: CGSize?
         var audioFilename: String?
         var body = payload.text ?? ""
         let kind: MessageKind
@@ -1314,6 +1316,7 @@ final class KademliaService: ObservableObject {
             }
             do {
                 imageFilename = try store.saveImage(data, id: envelopeID)
+                imageSize = ImagePixelSize.of(data)
             } catch {
                 // Disk problem, not a bad message: keep it on the relay.
                 Log.store.error("Could not save incoming image: \(String(describing: error), privacy: .public)")
@@ -1350,7 +1353,8 @@ final class KademliaService: ObservableObject {
                                     isFromMe: false,
                                     isRead: false,
                                     replyToID: payload.replyToID,
-                                    route: route)
+                                    route: route,
+                                    imageSize: imageSize)
 
         // Persist first — never block receipt or storage on translation.
         // A duplicate id means we already have it: finished, safe to ack.

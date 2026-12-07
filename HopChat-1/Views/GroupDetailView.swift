@@ -245,6 +245,8 @@ private struct GroupDetailContent: View {
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(Palette.surfaceSunken, in: Capsule())
                         .padding(.top, 8)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        
                 }
             }
             .accessibilityElement(children: .combine)
