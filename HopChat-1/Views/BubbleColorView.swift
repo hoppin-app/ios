@@ -3,19 +3,36 @@
 //  HopChat-1
 //
 //  Settings › Bubble colour: a few presets and a colour picker for your own
-//  chat bubbles, under a two-line chat that shows the choice as it is made.
-//  The choice is a plain preference (`hoppin.appearance.bubbleColor`).
+//  chat bubbles and, if you turn it on, for the other person's too, under a
+//  two-line chat that shows the choice as it is made. The two are never the
+//  same colour. Plain preferences (`hoppin.appearance.bubbleColor`,
+//  `…theirBubbleColorEnabled`, `…theirBubbleColor`).
 //
 
 import SwiftUI
 
 struct BubbleColorView: View {
 
+    private enum Side: Hashable { case mine, theirs }
+
     @AppStorage(AppConfig.Keys.bubbleColor) private var bubbleHex = ""
+    @AppStorage(AppConfig.Keys.theirBubbleColorEnabled) private var colorsTheirs = false
+    @AppStorage(AppConfig.Keys.theirBubbleColor) private var theirStored = ""
+    @State private var side: Side = .mine
 
     private let columns = [GridItem(.adaptive(minimum: 64), spacing: 12)]
 
-    private var selectedHex: String { BubbleColor.hex(from: bubbleHex) }
+    private var myHex: String { BubbleColor.hex(from: bubbleHex) }
+    private var theirHex: String { BubbleColor.theirHex(from: theirStored, mine: bubbleHex) }
+
+    /// Which bubbles the swatches colour: yours unless theirs are on and picked.
+    private var editing: Side { colorsTheirs ? side : .mine }
+    private var selectedHex: String { editing == .mine ? myHex : theirHex }
+    /// The colour the other side has, which this side can't take.
+    private var takenHex: String? {
+        guard colorsTheirs else { return nil }
+        return editing == .mine ? theirHex : myHex
+    }
 
     var body: some View {
         Form {
@@ -25,10 +42,31 @@ struct BubbleColorView: View {
                 }
 
                 Section {
+                    Toggle(isOn: $colorsTheirs.animation(.snappy)) {
+                        Text("Colour their bubbles")
+                    }
+                } footer: {
+                    Text("Their messages get a colour of your choosing too, never the same as yours. Only you see it.")
+                }
+
+                Section {
+                    if colorsTheirs {
+                        Picker(selection: $side) {
+                            Text("Yours").tag(Side.mine)
+                            Text("Theirs").tag(Side.theirs)
+                        } label: {
+                            Text("Bubbles to colour")
+                        }
+                        .pickerStyle(.segmented)
+                        .listRowSeparator(.hidden)
+                    }
+
                     LazyVGrid(columns: columns, spacing: 16) {
                         ForEach(BubbleColor.presets) { preset in
-                            BubbleSwatch(preset: preset, isSelected: preset.hex == selectedHex) {
-                                withAnimation(.snappy) { bubbleHex = preset.hex }
+                            BubbleSwatch(preset: preset,
+                                         isSelected: preset.hex == selectedHex,
+                                         isTaken: preset.hex == takenHex) {
+                                withAnimation(.snappy) { pick(preset.hex) }
                             }
                         }
                     }
@@ -38,7 +76,7 @@ struct BubbleColorView: View {
                         Text("Custom colour")
                     }
                 } footer: {
-                    Text("Text on your bubbles turns white or black, whichever is easier to read.")
+                    Text("Text on the bubbles turns white or black, whichever is easier to read.")
                 }
             }
             .backdropListRows()
@@ -51,12 +89,22 @@ struct BubbleColorView: View {
     /// Their message and yours, as a chat will show them.
     private var preview: some View {
         VStack(spacing: 8) {
-            Text("Did you make it to Sintra?")
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Palette.surface, in: BubbleShape(isFromMe: false))
-                .overlay(BubbleShape(isFromMe: false).stroke(Palette.hairline, lineWidth: 1))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+                if colorsTheirs {
+                    Text("Did you make it to Sintra?")
+                        .foregroundStyle(BubbleColor.textColor(from: theirHex))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(BubbleColor.color(from: theirHex), in: BubbleShape(isFromMe: false))
+                } else {
+                    Text("Did you make it to Sintra?")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Palette.surface, in: BubbleShape(isFromMe: false))
+                        .overlay(BubbleShape(isFromMe: false).stroke(Palette.hairline, lineWidth: 1))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Text("Just got in. The train was late again.")
                 .foregroundStyle(BubbleColor.textColor(from: bubbleHex))
@@ -70,10 +118,24 @@ struct BubbleColorView: View {
         .accessibilityLabel(Text("Preview of your chat bubbles"))
     }
 
+    /// Sets the side being edited, unless the colour is the other side's.
+    private func pick(_ hex: String) {
+        guard hex != takenHex else { return }
+        switch editing {
+        case .mine:
+            // Pin theirs first, so taking a colour theirs fell back from
+            // doesn't move them.
+            if colorsTheirs { theirStored = theirHex }
+            bubbleHex = hex
+        case .theirs:
+            theirStored = hex
+        }
+    }
+
     private var customBinding: Binding<Color> {
         Binding(
-            get: { BubbleColor.color(from: bubbleHex) },
-            set: { bubbleHex = $0.hexString }
+            get: { BubbleColor.color(from: selectedHex) },
+            set: { pick($0.hexString) }
         )
     }
 }
@@ -81,6 +143,8 @@ struct BubbleColorView: View {
 private struct BubbleSwatch: View {
     let preset: BubbleColor.Preset
     let isSelected: Bool
+    /// The other side's colour: shown, but it can't be picked.
+    var isTaken = false
     let action: () -> Void
 
     var body: some View {
@@ -109,7 +173,10 @@ private struct BubbleSwatch: View {
             }
         }
         .buttonStyle(.plain)
+        .disabled(isTaken)
+        .opacity(isTaken ? 0.3 : 1)
         .accessibilityLabel(Text(preset.name))
+        .accessibilityHint(isTaken ? Text("Used by the other bubbles") : Text(verbatim: ""))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }

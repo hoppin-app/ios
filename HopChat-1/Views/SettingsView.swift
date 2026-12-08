@@ -55,6 +55,8 @@ struct SettingsView: View {
     @AppStorage(AppConfig.Keys.animatedBackground) private var animatedBackground = true
     @AppStorage(AppConfig.Keys.backgroundTheme) private var backgroundTheme = BackgroundTheme.plain.rawValue
     @AppStorage(AppConfig.Keys.bubbleColor) private var bubbleHex = ""
+    @AppStorage(AppConfig.Keys.theirBubbleColorEnabled) private var colorsTheirs = false
+    @AppStorage(AppConfig.Keys.theirBubbleColor) private var theirBubbleStored = ""
     @AppStorage(AppConfig.Keys.appLanguage) private var languageRaw = AppLanguage.system.rawValue
     @StateObject private var drawings = BackgroundDrawings.shared
     @State private var path: [SettingsPage] = []
@@ -155,9 +157,7 @@ struct SettingsView: View {
                 link(.background, "Background", symbol: "paintpalette", value: theme.title)
                 rowDivider
                 link(.bubbleColor, "Bubble colour", symbol: "bubble.right", value: bubbleName,
-                     accessory: AnyView(Circle()
-                        .fill(BubbleColor.color(from: bubbleHex))
-                        .frame(width: 12, height: 12)))
+                     accessory: AnyView(bubbleDots))
                 rowDivider
                 link(.language, "Language", symbol: "character.bubble",
                      value: (AppLanguage(rawValue: languageRaw) ?? .system).title)
@@ -175,6 +175,21 @@ struct SettingsView: View {
             if hasMovingBackground {
                 footnote(Text("The background also stays still with Reduce Motion or Low Power Mode on."))
             }
+        }
+    }
+
+    /// Your bubble colour's dot, with theirs overlapping it when theirs are
+    /// coloured too.
+    private var bubbleDots: some View {
+        HStack(spacing: -4) {
+            if colorsTheirs {
+                Circle()
+                    .fill(BubbleColor.color(from: BubbleColor.theirHex(from: theirBubbleStored, mine: bubbleHex)))
+                    .frame(width: 12, height: 12)
+            }
+            Circle()
+                .fill(BubbleColor.color(from: bubbleHex))
+                .frame(width: 12, height: 12)
         }
     }
 

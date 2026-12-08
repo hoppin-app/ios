@@ -255,6 +255,9 @@ struct ChatMessageBubble: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Your bubbles' colour, from Settings › Bubble colour.
     @AppStorage(AppConfig.Keys.bubbleColor) private var bubbleHex = ""
+    /// Their bubbles' colour, when Settings › Bubble colour has it on.
+    @AppStorage(AppConfig.Keys.theirBubbleColorEnabled) private var colorsTheirs = false
+    @AppStorage(AppConfig.Keys.theirBubbleColor) private var theirStored = ""
     @State private var playback = VoicePlayback.shared
     @State private var audioPlayer: AVAudioPlayer?
     @State private var audioError: String?
@@ -262,6 +265,15 @@ struct ChatMessageBubble: View {
 
     private var isMine: Bool { message.isFromMe }
     private var bubbleText: Color { BubbleColor.textColor(from: bubbleHex) }
+    /// Their colour, or nil while theirs stay on the plain surface.
+    private var theirHex: String? {
+        colorsTheirs ? BubbleColor.theirHex(from: theirStored, mine: bubbleHex) : nil
+    }
+    /// Text on this bubble when it is coloured; nil on the plain surface,
+    /// where the usual primary and secondary apply.
+    private var onBubble: Color? {
+        isMine ? bubbleText : theirHex.map { BubbleColor.textColor(from: $0) }
+    }
     private var playbackID: VoicePlayback.MessageID {
         VoicePlayback.MessageID(conversationID: message.conversationID, messageID: message.id)
     }
@@ -306,7 +318,7 @@ struct ChatMessageBubble: View {
                             Button {
                                 onTapReply(replyPreview.messageID)
                             } label: {
-                                ReplyQuote(preview: replyPreview, onBubble: isMine ? bubbleText : nil)
+                                ReplyQuote(preview: replyPreview, onBubble: onBubble)
                                     .padding(8)
                                     .background(quoteFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
@@ -321,7 +333,8 @@ struct ChatMessageBubble: View {
                             .padding(.horizontal, isPlainImage ? 0 : 14)
                             .padding(.vertical, isPlainImage ? 0 : 10)
                     }
-                    .modifier(BubbleBackground(isMine: isMine, fill: bubbleFill, isBare: isAlbum))
+                    .modifier(BubbleBackground(isMine: isMine, fill: bubbleFill, isBare: isAlbum,
+                                               outlined: !isMine && theirHex == nil))
 
                     if showsFooter || (isMine && message.status == .failed) {
                         footer
@@ -369,7 +382,7 @@ struct ChatMessageBubble: View {
                 Image(systemName: "trash.slash")
             }
             .font(.body.italic())
-            .foregroundStyle(isMine ? bubbleText.opacity(0.8) : .secondary)
+            .foregroundStyle(onBubble.map { $0.opacity(0.8) } ?? Color.secondary)
             .fixedSize(horizontal: false, vertical: true)
 
         } else if message.kind == .image, let album, album.urls.count > 1 {
@@ -390,7 +403,7 @@ struct ChatMessageBubble: View {
                         Image(systemName: isPlayingAudio ? "pause.fill" : "play.fill")
                             .font(.body.weight(.semibold))
                             .frame(width: 36, height: 36)
-                            .background(isMine ? bubbleText.opacity(0.18) : Palette.surfaceSunken,
+                            .background(onBubble.map { $0.opacity(0.18) } ?? Palette.surfaceSunken,
                                         in: Circle())
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Voice message")
@@ -407,10 +420,10 @@ struct ChatMessageBubble: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(audioURL == nil)
-                .foregroundStyle(isMine ? bubbleText : Color.primary)
+                .foregroundStyle(onBubble ?? Color.primary)
                 if let audioError {
                     Text(audioError).font(.caption)
-                        .foregroundStyle(isMine ? bubbleText : Color.secondary)
+                        .foregroundStyle(onBubble ?? Color.secondary)
                 }
             }
 
@@ -418,7 +431,7 @@ struct ChatMessageBubble: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(displayedBody)
                     .font(.body)
-                    .foregroundStyle(isMine ? bubbleText : Color.primary)
+                    .foregroundStyle(onBubble ?? Color.primary)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
 
@@ -429,7 +442,7 @@ struct ChatMessageBubble: View {
                         Image(systemName: "character.bubble")
                     }
                     .font(.caption2)
-                    .foregroundStyle(isMine ? bubbleText.opacity(0.75) : .secondary)
+                    .foregroundStyle(onBubble.map { $0.opacity(0.75) } ?? Color.secondary)
                 }
             }
         }
@@ -459,7 +472,7 @@ struct ChatMessageBubble: View {
                 Image(systemName: "photo")
             }
             .font(.body)
-            .foregroundStyle(isMine ? bubbleText.opacity(0.85) : .secondary)
+            .foregroundStyle(onBubble.map { $0.opacity(0.85) } ?? Color.secondary)
         }
     }
 
@@ -512,7 +525,7 @@ struct ChatMessageBubble: View {
     }
 
     private var quoteFill: Color {
-        isMine ? bubbleText.opacity(0.18) : Palette.surfaceSunken
+        onBubble.map { $0.opacity(0.18) } ?? Palette.surfaceSunken
     }
 
     private var displayedBody: String {
@@ -520,13 +533,11 @@ struct ChatMessageBubble: View {
     }
 
     /// Ours in the chosen colour (the violet accent unless changed); theirs
-    /// on the surface.
+    /// in their colour when that is on, else on the surface.
     private var bubbleFill: Color {
-        let mine = BubbleColor.color(from: bubbleHex)
-        if message.isDeleted {
-            return isMine ? mine.opacity(0.55) : Palette.surface
-        }
-        return isMine ? mine : Palette.surface
+        let colored = isMine ? BubbleColor.color(from: bubbleHex) : theirHex.map { BubbleColor.color(from: $0) }
+        guard let colored else { return Palette.surface }
+        return message.isDeleted ? colored.opacity(0.55) : colored
     }
 
     private var accessibilityText: String {
@@ -697,6 +708,8 @@ private struct BubbleBackground: ViewModifier {
     let isMine: Bool
     let fill: Color
     let isBare: Bool
+    /// The hairline edge theirs get on the plain surface.
+    var outlined = false
 
     func body(content: Content) -> some View {
         if isBare {
@@ -708,7 +721,7 @@ private struct BubbleBackground: ViewModifier {
                 .overlay {
                     // Theirs sit on the page like the website's cards: a
                     // surface with a hairline edge.
-                    if !isMine {
+                    if outlined {
                         BubbleShape(isFromMe: false).stroke(Palette.hairline, lineWidth: 1)
                     }
                 }
