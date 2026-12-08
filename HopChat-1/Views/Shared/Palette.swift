@@ -10,8 +10,7 @@
 //  The catalogue's AccentColor, which every system tint follows (list
 //  buttons, links, the text cursor), is the ink, so nothing turns violet by
 //  accident. The violet is used on purpose and only for marks: your own
-//  bubbles until you pick another colour, unread counts, onboarding's icons.
-//  Never for text.
+//  bubbles until you pick another colour, unread counts. Never for text.
 //
 
 import SwiftUI
@@ -32,8 +31,8 @@ nonisolated enum Palette {
     /// Text on it is still `onInk`.
     static let inkFill = LinearGradient(colors: [Color("HopRabbitTop"), Color("HopRabbitBottom")],
                                         startPoint: .top, endPoint: .bottom)
-    /// The violet accent, for marks only: onboarding's icons. Lavender in
-    /// dark mode. Never for text. (The logo itself is grey and never tinted.)
+    /// The violet accent, for marks only. Lavender in dark mode. Never for
+    /// text. (The logo itself is grey and never tinted.)
     static let accent = Color("HopAccent")
     /// A wash of violet behind a violet mark. Never a background.
     static let accentSoft = Color("HopAccentSoft")

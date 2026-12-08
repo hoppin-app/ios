@@ -115,6 +115,24 @@ struct HopSplashView: View {
     }()
 }
 
+// MARK: - Still logo
+
+/// The logo, standing still: the splash's last frame (bubble shadow and
+/// rabbit) in the theme's colours. Shown where the splash hands over, like
+/// onboarding's first page, so the two read as one moment.
+struct HopLogoView: View {
+    var width: CGFloat = HopSplashView.logoWidth
+
+    var body: some View {
+        HopSplashStage(frame: .logo)
+            .frame(width: width, height: width * HopSplashData.stageAspect)
+            // The stage runs on below the logo; only the logo's frame counts
+            // for layout.
+            .frame(width: width, height: width * HopSplashData.logoAspect, alignment: .top)
+            .accessibilityHidden(true)
+    }
+}
+
 // MARK: - Drawing
 
 /// One frame on the stage: the bubble's shadow (it glows in once the rabbit is
