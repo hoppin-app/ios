@@ -230,11 +230,6 @@ private struct DrawingThumbnail: View {
                 .offset(x: 14, y: -14)
                 .accessibilityLabel(Text("Delete drawing"))
             }
-            .contextMenu {
-                Button(role: .destructive, action: onDelete) {
-                    Label("Delete", systemImage: "trash")
-                }
-            }
             .overlay(alignment: .center){
                 Button(action: onEdit){
                     

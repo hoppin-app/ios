@@ -53,36 +53,28 @@ struct ChatComposer: View {
     @State private var isSendingAudio = false
     @Environment(\.scenePhase) private var scenePhase
 
-    // MARK: Typing suggestions (on device, see Services/TypingAssistant.swift)
 
-    @AppStorage(AppConfig.Keys.typingSuggestions) private var typingSuggestionsEnabled = true
     @AppStorage(AppConfig.Keys.appLanguage) private var appLanguageRaw = ""
     /// The send button wears the colour of the bubble it is about to make.
     @AppStorage(AppConfig.Keys.bubbleColor) private var bubbleHex = ""
 
-    @State private var suggestion: TypingSuggestion?
-    /// The word the writer dismissed; the bar stays away until they move on.
-    @State private var dismissedWord: String?
-    @State private var suggestTask: Task<Void, Never>?
 
-    private var suggestionLanguage: String {
-        TypingAssistant.resolvedLanguage(conversationLanguage: conversationLanguage,
-                                         appLanguage: appLanguageRaw.isEmpty ? nil : appLanguageRaw)
-    }
 
     private func send() {
+        guard canSend else { return }
         let body = trimmed
-        guard !body.isEmpty, !isSendBlocked else { return }
         text = ""
-        onSend(body)
+        for image in pendingImages { onImage(image) }
+        pendingImages = []
+        if !body.isEmpty { onSend(body) }
     }
 
     private var trimmed: String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-
+    
     private var canSend: Bool {
-        !trimmed.isEmpty && !isSendBlocked
+        (!trimmed.isEmpty || !pendingImages.isEmpty) && !isSendBlocked
     }
 
     private var voiceTimerText: String {
@@ -94,6 +86,9 @@ struct ChatComposer: View {
         }
         return String(localized: "Voice message unavailable.")
     }
+    
+    @State private var isDroppedTargeted: Bool = false
+    @State private var pendingImages: [Data] = []
 
     var body: some View {
         VStack(spacing: 6) {
@@ -107,10 +102,6 @@ struct ChatComposer: View {
 
             if let replyContext {
                 replyBar(replyContext)
-            }
-
-            if let suggestion, !suggestion.replacements.isEmpty {
-                suggestionBar(suggestion)
             }
 
             if showAttachments {
@@ -154,7 +145,6 @@ struct ChatComposer: View {
             }
         }
         .onChange(of: text) { _, newValue in
-            scheduleSuggestion(for: newValue)
             guard !newValue.isEmpty, !isSendBlocked else { return }
             // Local throttle (~1.5 s); the service throttles again at 3 s.
             let now = Date()
@@ -184,12 +174,7 @@ struct ChatComposer: View {
             }
             .ignoresSafeArea()
         }
-        .onChange(of: typingSuggestionsEnabled) { _, enabled in
-            if !enabled { clearSuggestion() } else { scheduleSuggestion(for: text) }
-        }
         .onDisappear {
-            suggestTask?.cancel()
-            suggestTask = nil
             voice.cancel()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -243,26 +228,52 @@ struct ChatComposer: View {
             .disabled(isSendBlocked || isPreparingImage)
             .accessibilityLabel(Text(showAttachments ? "Close attachments" : "Add a photo or voice message"))
 
-            HStack(alignment: .bottom, spacing: 4) {
-                TextField(placeholder, text: $text, axis: .vertical)
-                    .font(.body)
-                    .lineLimit(1...6)
-                    .focused($isFocused)
-                    .textInputAutocapitalization(.sentences)
-                    .disabled(isSendBlocked)
-                    .padding(.leading, 16)
-                    .padding(.vertical, 11)
-                    .accessibilityLabel(Text(placeholder))
+            
+            VStack(alignment: .leading, spacing: 0) {
+                if !pendingImages.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(pendingImages.indices, id: \.self) { index in
+                                pendingThumbnail(at: index)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 10)
+                    }
+                    .transition(.opacity)
+                }
 
-                trailingButton
-                    .padding(.trailing, 5)
-                    .padding(.bottom, 5)
+                HStack(alignment: .bottom, spacing: 4) {
+                    TextField(placeholder, text: $text, axis: .vertical)
+                        .font(.body)
+                        .lineLimit(1...6)
+                        .focused($isFocused)
+                        .textInputAutocapitalization(.sentences)
+                        .disabled(isSendBlocked)
+                        .padding(.leading, 16)
+                        .padding(.vertical, 11)
+                        .accessibilityLabel(Text(placeholder))
+
+                    trailingButton
+                        .padding(.trailing, 5)
+                        .padding(.bottom, 5)
+                }
             }
+            .animation(.snappy, value: pendingImages.count)
             .frame(minHeight: Self.barHeight)
             .glassPill(cornerRadius: Self.barHeight / 2)
             .animation(.snappy(duration: 0.2), value: canSend)
+            .scaleEffect(isDroppedTargeted ? 1.05 : 1)
+            .animation(.snappy, value: isDroppedTargeted)
+            .dropDestination(for: Data.self) { items, _ in
+                Task { await prepareDropped(items)}
+                return true
+            } isTargeted: { isDroppedTargeted = $0 }
+            
         }
     }
+    
+    
 
     @ViewBuilder
     private var trailingButton: some View {
@@ -399,102 +410,33 @@ struct ChatComposer: View {
             .frame(maxWidth: .infinity, alignment: alignment)
     }
 
-    // MARK: Suggestion bar
-
-    /// Slim, quiet row of corrections above the field. It never takes focus
-    /// and never blocks sending — the send button is unaffected by it.
-    private func suggestionBar(_ suggestion: TypingSuggestion) -> some View {
-        HStack(spacing: 8) {
-            Text("Did you mean")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(suggestion.replacements, id: \.self) { replacement in
-                        Button {
-                            applySuggestion(suggestion, replacement: replacement)
-                        } label: {
-                            Text(replacement)
-                                .font(.callout)
-                                .lineLimit(1)
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 30)
-                                .background(Color(.tertiarySystemBackground),
-                                            in: Capsule())
-                                .frame(minHeight: 44)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text("Replace with \(replacement)"))
+    @ViewBuilder
+    private func pendingThumbnail(at index: Int) -> some View {
+        if let image = UIImage(data: pendingImages[index]) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(height: 120)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(alignment: .topTrailing) {
+                    Button {
+                        withAnimation(.snappy) { _ = pendingImages.remove(at: index) }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(Palette.onInk, Palette.ink.opacity(0.7))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("Remove image"))
+                    .offset(x: 14, y: -14)
                 }
-                .padding(.trailing, 4)
-            }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-
-            Button {
-                dismissSuggestion(suggestion)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Dismiss suggestions"))
+        } else {
+            Color.gray
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 0)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassPill()
-        .padding(.horizontal, 12)
-        .transition(.opacity)
-    }
-
-    // MARK: Suggestion logic
-
-    /// Debounced ~0.3 s so the bar doesn't flicker mid-word.
-    private func scheduleSuggestion(for value: String) {
-        suggestTask?.cancel()
-        guard typingSuggestionsEnabled,
-              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            clearSuggestion()
-            return
-        }
-        // Moving on to another word revives a dismissed bar.
-        if let dismissedWord,
-           TypingAssistant.currentWord(in: value)?.text != dismissedWord {
-            self.dismissedWord = nil
-        }
-        suggestTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled, value == text else { return }
-            let found = TypingAssistant.shared.suggestion(for: value, language: suggestionLanguage)
-            guard found?.original != dismissedWord else {
-                withAnimation(.snappy) { suggestion = nil }
-                return
-            }
-            withAnimation(.snappy) { suggestion = found }
-        }
-    }
-
-    private func applySuggestion(_ suggestion: TypingSuggestion, replacement: String) {
-        text = TypingSuggestion.apply(suggestion, replacement: replacement, to: text)
-        clearSuggestion()
-    }
-
-    private func dismissSuggestion(_ suggestion: TypingSuggestion) {
-        dismissedWord = suggestion.original
-        clearSuggestion()
-    }
-
-    private func clearSuggestion() {
-        suggestTask?.cancel()
-        suggestTask = nil
-        withAnimation(.snappy) { suggestion = nil }
     }
 
     // MARK: Reply bar
@@ -527,6 +469,7 @@ struct ChatComposer: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
+
     private func closeAttachments() {
         guard showAttachments else { return }
         selectedPhotos = []
@@ -551,6 +494,28 @@ struct ChatComposer: View {
         }
         onImage(prepared)
     }
+    
+    /// A dragable screenshot – there can be several screenshots dragging
+    private func prepareDropped(_ items: [Data]) async {
+        // Reject pending drop
+        guard !isPreparingImage else { return }
+        
+        isPreparingImage = true
+        imageError = nil
+        defer { isPreparingImage = false }
+        for item in items {
+            let prepared = await Task.detached(priority: .userInitiated) {
+                ImageDownscaler.prepareForSending(item)
+            }.value
+            guard let prepared else {
+                imageError = String(localized: "That photo couldn't be prepared for sending.")
+                continue
+            }
+            pendingImages.append(prepared)
+        }
+        
+    }
+
 
     /// Library photos, sent one after another in the order they were picked.
     /// All of them are loaded before the panel closes: closing it removes the
