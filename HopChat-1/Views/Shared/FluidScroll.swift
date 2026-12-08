@@ -2,15 +2,6 @@
 //  FluidScroll.swift
 //  HopChat-1
 //
-//  The springy bubble effect: while a thread scrolls, rows trail behind in
-//  proportion to their distance from the middle of the screen, so the list
-//  gently compresses ahead of the motion and spreads behind it, then wobbles
-//  back into place when scrolling stops.
-//
-//  One under-damped spring is simulated per thread (not per row) on a display
-//  link that only runs while there is motion. Rows read the spring's value and
-//  apply it as a pure visual offset, so layout and hit-testing are untouched.
-//
 
 import SwiftUI
 import QuartzCore
@@ -25,6 +16,7 @@ final class FluidScrollModel {
     @ObservationIgnored var viewportHeight: CGFloat = 1
     /// Off under Reduce Motion.
     @ObservationIgnored var isEnabled = true
+    @ObservationIgnored var isUserScrolling = false
 
     @ObservationIgnored private var springVelocity: CGFloat = 0
     @ObservationIgnored private var scrollVelocity: CGFloat = 0
@@ -50,7 +42,7 @@ final class FluidScrollModel {
             lastOffset = offset
             lastOffsetTime = now
         }
-        guard isEnabled, let last = lastOffset else { return }
+        guard isEnabled, isUserScrolling, let last = lastOffset else { return }
         let delta = offset - last
         let dt = now - lastOffsetTime
         guard dt > 0.001, abs(delta) < Self.maxFrameJump else { return }
@@ -147,12 +139,15 @@ extension View {
             }
             .onScrollGeometryChange(for: CGFloat.self, of: { $0.containerSize.height }) { _, height in
                 model.viewportHeight = height
-            }
+            }
             .onAppear { model.isEnabled = enabled }
             .onChange(of: enabled) { _, on in
                 model.isEnabled = on
                 if !on { model.stop() }
             }
             .onDisappear { model.stop() }
+            .onScrollPhaseChange { _, phase in
+                model.isUserScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+            }
     }
 }

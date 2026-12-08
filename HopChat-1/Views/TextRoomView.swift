@@ -421,12 +421,14 @@ struct TextRoomView: View {
                             case .message(let message):
                                 swipeableRow(for: message,
                                              startsRun: layout.runStarts.contains(message.id))
+                                .sendHop(isNew: isFreshSend(message))
                                 .padding(.top, layout.senderChanges.contains(message.id) ? 10 : 0)
                                     .fluidScrollRow(fluid)
                                     .id(message.id)
                             case .album(let photos):
                                 albumRow(for: photos,
                                          startsRun: layout.runStarts.contains(photos[0].id))
+                                .sendHop(isNew: photos.contains(where: isFreshSend))
                                 .padding(.top, layout.senderChanges.contains(photos[0].id) ? 10 : 0)
                                     .fluidScrollRow(fluid)
                                     .id(row.id)
@@ -530,7 +532,10 @@ struct TextRoomView: View {
                     scrollToBottom()
                 }
                 .onChange(of: messages.last?.id) { _, id in
-                    guard id != nil else { return }
+                    // At the bottom already, the .sizeChanges anchor keeps the
+                    // newest message in view. Scrolling again on top of it
+                    // overshot and slid back on every send.
+                    guard id != nil, !scrollFlags.followsBottom else { return }
                     withAnimation(.easeOut(duration: 0.2)) { scrollToBottom() }
                 }
                 .onChange(of: scrollTarget) { _, id in
@@ -564,6 +569,16 @@ struct TextRoomView: View {
     
     /// Scrolls to the newest message, but only when the thread is longer than
     /// the screen: on a short thread it would push the messages down.
+    /// A message I sent a moment ago, while following the newest message:
+    /// its row hops in (SendHop.swift). Messages are dated with
+    /// ServerClock.now() when made, so this uses the same clock. Older
+    /// messages, incoming ones, and rows rebuilt later never hop.
+    private func isFreshSend(_ message: StoredMessage) -> Bool {
+        message.isFromMe
+            && scrollFlags.followsBottom
+            && ServerClock.now().timeIntervalSince(message.timestamp) < 1.5
+    }
+
     private func scrollToBottom() {
         guard !threadFits else { return }
         scrollPosition.scrollTo(edge: .bottom)
