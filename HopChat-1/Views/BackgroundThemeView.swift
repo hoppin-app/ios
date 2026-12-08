@@ -152,6 +152,11 @@ struct BackgroundThemeView: View {
         .appBackground()
         .navigationTitle(Text("Background"))
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $isDrawing){
+            DrawingCanvasSheet{ newDrawing in
+                _ = drawings.add(newDrawing)
+            }
+        }
         .sheet(item: $editingItem) { item in
             DrawingCanvasSheet(initialDrawing: item.drawing) { editedDrawing in drawings.save(item.id, editedDrawing)}
         }
@@ -183,6 +188,8 @@ struct BackgroundThemeView: View {
             Text("Drawings")
         } footer: {
             Text("What you draw floats behind your chats, small. Drawings stay on this phone. Up to \(BackgroundDrawings.limit).")
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 
