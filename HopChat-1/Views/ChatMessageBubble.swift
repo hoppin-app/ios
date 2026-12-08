@@ -93,7 +93,9 @@ struct MessageStatusIcon: View {
         case .delivered:
             DoubleCheck().foregroundStyle(Color(.tertiaryLabel))
         case .read:
-            DoubleCheck().foregroundStyle(Color.accentColor)
+            // Read is the one tick state in colour: system blue, so it
+            // stands out from grey "delivered" at a glance.
+            DoubleCheck().foregroundStyle(Color(.systemBlue))
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(Palette.warn)
