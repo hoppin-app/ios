@@ -37,6 +37,18 @@ nonisolated enum BubbleColor {
         ]
     }
 
+    /// Their bubbles start teal: far from the violet default.
+    static let theirDefaultHex = "#0E8388"
+
+    /// Their bubbles' colour: the stored choice, or teal when there is none.
+    /// Never the same as yours: if it would be, the first preset that isn't.
+    static func theirHex(from stored: String, mine: String) -> String {
+        let mineHex = hex(from: mine)
+        if let rgb = RGB(hex: stored), rgb.hex != mineHex { return rgb.hex }
+        if theirDefaultHex != mineHex { return theirDefaultHex }
+        return presets.first { $0.hex != mineHex }?.hex ?? "#3A3A45"
+    }
+
     /// The stored choice as "#RRGGBB", or the default when there is none.
     static func hex(from stored: String) -> String {
         RGB(hex: stored)?.hex ?? defaultHex

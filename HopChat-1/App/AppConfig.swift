@@ -257,6 +257,12 @@ nonisolated enum AppConfig {
         /// Your own chat bubbles' colour as "#RRGGBB"; "" (or absent) is the
         /// violet accent. See `BubbleColor`.
         static let bubbleColor        = "hoppin.appearance.bubbleColor"
+        /// Whether the other person's bubbles get a colour of yours too,
+        /// instead of the plain surface. Off by default.
+        static let theirBubbleColorEnabled = "hoppin.appearance.theirBubbleColorEnabled"
+        /// Their bubbles' colour as "#RRGGBB". Never the same as yours; see
+        /// `BubbleColor.theirHex`.
+        static let theirBubbleColor   = "hoppin.appearance.theirBubbleColor"
         static let appLockEnabled     = "hoppin.appLock.enabled"
         static let appLockTimeout     = "hoppin.appLock.timeout"
         /// DEBUG-only: dev server port, for tunnels and non-standard ports.
@@ -303,6 +309,7 @@ nonisolated enum AppConfig {
          Keys.notificationsEnabled, Keys.notificationsPreview, Keys.notificationsSound,
          Keys.appLockEnabled, Keys.appLockTimeout, Keys.animatedBackground, Keys.peopleSort,
          Keys.backgroundTheme, Keys.backgroundCustomColors, Keys.bubbleColor,
+         Keys.theirBubbleColorEnabled, Keys.theirBubbleColor,
          Keys.appLanguage, Keys.typingSuggestions, Keys.meshEnabled, Keys.directInternet,
          Keys.hasSeenOnboarding, Keys.hasAcceptedTerms, Keys.legacyPhone]
     }
