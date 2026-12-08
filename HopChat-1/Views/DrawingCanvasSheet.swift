@@ -15,7 +15,17 @@ import PencilKit
 struct DrawingCanvasSheet: View {
 
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var canvas = DrawingCanvasModel()
+    @StateObject private var canvas: DrawingCanvasModel
+    let initialDrawing: PKDrawing?
+    let onSave: (PKDrawing) -> Void
+    
+    init(
+    initialDrawing: PKDrawing? = nil,
+    onSave: @escaping (PKDrawing) -> Void ) {
+        self.initialDrawing = initialDrawing
+        self.onSave = onSave
+        _canvas = StateObject(wrappedValue: DrawingCanvasModel(initialDrawing: initialDrawing))
+    }
 
     var body: some View {
         NavigationStack {
@@ -41,7 +51,7 @@ struct DrawingCanvasSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        BackgroundDrawings.shared.add(canvas.view.drawing)
+                        onSave(canvas.view.drawing)
                         dismiss()
                     }
                     .disabled(canvas.isEmpty)
@@ -148,7 +158,7 @@ enum DrawingInk: String, CaseIterable, Identifiable {
 /// Holds the PencilKit canvas so the buttons around it can reach it.
 @MainActor
 final class DrawingCanvasModel: ObservableObject {
-
+    
     let view: PKCanvasView = {
         let canvas = PKCanvasView()
         canvas.drawingPolicy = .anyInput
@@ -157,6 +167,13 @@ final class DrawingCanvasModel: ObservableObject {
         canvas.isScrollEnabled = false
         return canvas
     }()
+    
+    init(initialDrawing: PKDrawing? = nil){
+        if let initialDrawing{
+            view.drawing = initialDrawing
+        }
+        isEmpty = view.drawing.bounds.isEmpty
+    }
 
     @Published var isEmpty = true
     @Published private(set) var ink: DrawingInk = .black
@@ -217,5 +234,5 @@ private struct DrawingCanvasView: UIViewRepresentable {
 }
 
 #Preview {
-    DrawingCanvasSheet()
+    DrawingCanvasSheet(initialDrawing: nil) {_ in}
 }

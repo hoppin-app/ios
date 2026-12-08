@@ -103,6 +103,7 @@ struct BackgroundThemeView: View {
     @StateObject private var drawings = BackgroundDrawings.shared
     @Environment(\.colorScheme) private var colorScheme
     @State private var isDrawing = false
+    @State private var editingItem: BackgroundDrawings.Item?
 
     private var theme: BackgroundTheme { .current(from: themeRaw) }
 
@@ -151,19 +152,22 @@ struct BackgroundThemeView: View {
         .appBackground()
         .navigationTitle(Text("Background"))
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $isDrawing) {
-            DrawingCanvasSheet()
+        .sheet(item: $editingItem) { item in
+            DrawingCanvasSheet(initialDrawing: item.drawing) { editedDrawing in drawings.save(item.id, editedDrawing)}
         }
     }
-
+    
     private var drawingsSection: some View {
         Section {
             if !drawings.items.isEmpty {
                 LazyVGrid(columns: drawingColumns, spacing: 12) {
                     ForEach(drawings.items) { item in
-                        DrawingThumbnail(image: drawings.image(for: item, dark: colorScheme == .dark)) {
+                        DrawingThumbnail(image: drawings.image(for: item, dark: colorScheme == .dark), onDelete: {
                             withAnimation(.snappy) { drawings.remove(id: item.id) }
-                        }
+                        },
+                        onEdit: {editingItem = item})
+                            
+                        
                     }
                 }
                 .padding(.vertical, 6)
@@ -198,6 +202,7 @@ struct BackgroundThemeView: View {
 private struct DrawingThumbnail: View {
     let image: UIImage
     let onDelete: () -> Void
+    let onEdit: () -> Void
 
     var body: some View {
         Image(uiImage: image)
@@ -221,6 +226,11 @@ private struct DrawingThumbnail: View {
             .contextMenu {
                 Button(role: .destructive, action: onDelete) {
                     Label("Delete", systemImage: "trash")
+                }
+            }
+            .overlay(alignment: .center){
+                Button(action: onEdit){
+                    
                 }
             }
     }
