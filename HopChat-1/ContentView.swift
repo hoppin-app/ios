@@ -282,10 +282,7 @@ private struct PrivacyCover: View {
             Rectangle()
                 .fill(.ultraThinMaterial)
                 .ignoresSafeArea()
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 44))
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
+            HopCuriousRabbitView(width: 132)
         }
         .accessibilityHidden(true)
     }
