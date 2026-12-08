@@ -28,7 +28,7 @@ final class BackgroundDrawings: ObservableObject {
         /// "<milliseconds>-<uuid>": the time it was made comes first, so file
         /// names sort oldest first.
         let id: String
-        let drawing: PKDrawing
+        var drawing: PKDrawing // Mutable drawing
     }
 
     @Published private(set) var items: [Item] = []
@@ -64,6 +64,15 @@ final class BackgroundDrawings: ObservableObject {
     func remove(id: String) {
         try? FileManager.default.removeItem(at: fileURL(id))
         items.removeAll { $0.id == id }
+        rendered = rendered.filter { !$0.key.hasPrefix(id + "|") }
+    }
+    
+    func save(_ id: String, _ drawing: PKDrawing){
+        guard let index = items.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        
+        items[index].drawing = drawing
         rendered = rendered.filter { !$0.key.hasPrefix(id + "|") }
     }
 
