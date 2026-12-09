@@ -130,8 +130,11 @@ final class TrustStore: ObservableObject {
                 pin.issuedAt = cert.issuedAt
             }
             record(&pin, agreementKey: cert.agreementKey, at: ts)
-            pins[cert.phone] = pin
-            save()
+            // Every message from a contact lands here; most change nothing.
+            if pins[cert.phone] != pin {
+                pins[cert.phone] = pin
+                save()
+            }
             return .trusted
         }
 
@@ -150,7 +153,11 @@ final class TrustStore: ObservableObject {
         let cutoff = ts - Int64(Self.agreementRetention)
         pin.agreementKeys.removeAll { $0.seenAt < cutoff }
         if let idx = pin.agreementKeys.firstIndex(where: { $0.key == agreementKey }) {
-            pin.agreementKeys[idx].seenAt = max(pin.agreementKeys[idx].seenAt, ts)
+            // Only matters against a 30-day window, so an hour's accuracy is
+            // plenty, and it keeps each message from rewriting the pins.
+            if ts - pin.agreementKeys[idx].seenAt >= 3600 {
+                pin.agreementKeys[idx].seenAt = ts
+            }
         } else {
             pin.agreementKeys.append(AgreementSighting(key: agreementKey, seenAt: ts))
         }
@@ -165,8 +172,16 @@ final class TrustStore: ObservableObject {
 
     func pinnedCertificate(for phone: String) -> IdentityCertificate? {
         guard ensureLoaded(), let pin = pins[phone] else { return nil }
-        return IdentityCertificate.decode(pin.certificateJSON)
+        // Decoding JSON on every call was wasted work: the chat screen asks
+        // on each redraw. Reuse the last decode while the pin is unchanged.
+        if let cached = decodedPins[phone], cached.json == pin.certificateJSON { return cached.cert }
+        guard let cert = IdentityCertificate.decode(pin.certificateJSON) else { return nil }
+        decodedPins[phone] = (pin.certificateJSON, cert)
+        return cert
     }
+
+    /// Last decoded certificate per phone, with the JSON it came from.
+    private var decodedPins: [String: (json: String, cert: IdentityCertificate)] = [:]
 
     func pinnedSigningKey(for phone: String) -> String? {
         guard ensureLoaded() else { return nil }
@@ -183,6 +198,7 @@ final class TrustStore: ObservableObject {
             pin.issuedAt = cert.issuedAt
         }
         record(&pin, agreementKey: cert.agreementKey, at: ts)
+        guard pins[cert.phone] != pin else { return }
         pins[cert.phone] = pin
         save()
     }

@@ -9,96 +9,14 @@
 
 import SwiftUI
 
-// MARK: - Floating Tab Bar
-
-/// Floats the way the website's top bar does once it pins: a frosted capsule
-/// with a hairline edge. The selected tab sits in an ink pill, as the
-/// website's stage bar marks the road a message is on.
-struct FloatingTabBar: View {
-    @Binding var selectedTab: Int
-    var unreadCount: Int = 0
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var selection
-
-    private let items: [(icon: String, filled: String, label: String)] = [
-        ("bubble.left",  "bubble.left.fill",  String(localized: "Chats")),
-        ("person",       "person.fill",       String(localized: "People")),
-        ("gearshape",    "gearshape.fill",    String(localized: "Settings")),
-    ]
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(items.indices, id: \.self) { i in
-                tabButton(index: i)
-            }
-        }
-        .padding(4)
-        .background {
-            Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(Capsule().fill(Palette.canvas.opacity(0.72)))
-                .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
-                .shadow(color: Palette.shadow, radius: 17, x: 0, y: 12)
-        }
-        .padding(.horizontal, 28)
-        .padding(.bottom, 10)
-        .frame(maxWidth: 560)
-    }
-
+extension View {
     @ViewBuilder
-    private func tabButton(index: Int) -> some View {
-        Button {
-            if reduceMotion {
-                selectedTab = index
-            } else {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.72)) {
-                    selectedTab = index
-                }
-            }
-        } label: {
-            VStack(spacing: 4) {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: selectedTab == index ? items[index].filled : items[index].icon)
-                        .font(.body.weight(selectedTab == index ? .semibold : .regular))
-                        .frame(minHeight: 24)
-                        .accessibilityHidden(true)
-
-                    if index == 0, unreadCount > 0 {
-                        Text(unreadCount > 9 ? "9+" : "\(unreadCount)")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 4)
-                            .frame(minWidth: 16, minHeight: 16)
-                            .background(Palette.violet, in: Capsule())
-                            .offset(x: 11, y: -5)
-                            .accessibilityHidden(true)
-                    }
-                }
-
-                Text(items[index].label)
-                    .font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(selectedTab == index ? Palette.onInk : Palette.muted)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.vertical, 6)
-            .background {
-                if selectedTab == index {
-                    Capsule()
-                        .fill(Palette.ink)
-                        .matchedGeometryEffect(id: "selectedTab", in: selection)
-                }
-            }
-            .contentShape(Rectangle())
+    func minimizeTabBarOnScroll() -> some View {
+        if #available(iOS 26, *) {
+            self.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(items[index].label))
-        // `Text("")` would put an empty, untranslatable key in the string
-        // catalogue; an absent value is what VoiceOver wants here anyway.
-        .accessibilityValue(index == 0 && unreadCount > 0
-                            ? Text("\(unreadCount) unread") : Text(verbatim: ""))
-        .accessibilityAddTraits(selectedTab == index ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier(["tab.chats", "tab.people", "tab.settings"][index])
     }
 }
 
@@ -116,16 +34,19 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab = 0
+
+
     @State private var didStartService = false
     @State private var splashFinished = false
     @State private var splashDismissed = false
 
     private var needsOnboarding: Bool { !hasSeenOnboarding || !hasAcceptedTerms }
-    /// The animated launch continues until the service is up and the logo has
-    /// finished drawing. First launch goes straight to onboarding instead.
+    /// The animated launch continues until the service is up and the rabbit
+    /// has been caught as the logo. First launch goes straight to onboarding instead.
     private var showsSplash: Bool { !splashDismissed && !needsOnboarding }
     private var coverForPrivacy: Bool { appLock.isEnabled && scenePhase != .active }
 
+    
     var body: some View {
         ZStack {
             root
@@ -150,7 +71,7 @@ struct ContentView: View {
         }
         .onChange(of: didStartService && splashFinished) { _, ready in
             guard ready else { return }
-            withAnimation(.easeInOut(duration: 0.45)) { splashDismissed = true }
+            withAnimation(.easeOut(duration: 0.30)) { splashDismissed = true }
         }
         .task {
             guard !didStartService else { return }
@@ -188,26 +109,32 @@ struct ContentView: View {
     // MARK: - Main tabs
 
     private var mainTabView: some View {
+        // The system tab bar (Liquid Glass on iOS 26). It shows only on each
+        // tab's first screen; each root hides it while a page is pushed.
         TabView(selection: $selectedTab) {
-            ChatListView()
-                .toolbar(.hidden, for: .tabBar)
-                .tag(0)
-            PeopleView()
-                .toolbar(.hidden, for: .tabBar)
-                .tag(1)
-            SettingsView()
-                .toolbar(.hidden, for: .tabBar)
-                .tag(2)
-        }
-        // The inset below doesn't reach screens pushed inside a tab, so the
-        // last row of a long list ended up under the floating bar.
-        .contentMargins(.bottom, store.showTabBar ? 80 : 0, for: .scrollContent)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if store.showTabBar {
-                FloatingTabBar(selectedTab: $selectedTab,
-                               unreadCount: store.totalUnreadCount)
+            Tab("Chats", systemImage: "bubble.left", value: 0) {
+                ChatListView()
+                    .screenTint()
             }
+            .badge(store.totalUnreadCount)
+            .accessibilityIdentifier("tab.chats")
+
+            Tab("People", systemImage: "person", value: 1) {
+                PeopleView()
+                    .screenTint()
+            }
+            .accessibilityIdentifier("tab.people")
+
+            Tab("Settings", systemImage: "gearshape", value: 2) {
+                SettingsView()
+                    .screenTint()
+            }
+            .accessibilityIdentifier("tab.settings")
         }
+        // Violet for the selected tab. Only a SwiftUI tint reaches the glass
+        // bar (UIKit's tintColor is ignored), so it is set here and each
+        // screen above puts its own tint back with `screenTint()`.
+        .tint(Palette.violet)
         .safeAreaInset(edge: .top, spacing: 0) {
             ConnectionBanner(state: service.connectionState)
         }
@@ -222,6 +149,19 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openChat)) { _ in
             selectedTab = 0
         }
+        .minimizeTabBarOnScroll()
+    }
+}
+
+// MARK: - Screen tint
+
+private extension View {
+    /// What the screens looked like before the tab bar's violet: ink for
+    /// buttons and links, and iOS's green for switches (a tint would make
+    /// them ink too).
+    func screenTint() -> some View {
+        tint(Color("AccentColor"))
+            .toggleStyle(SwitchToggleStyle(tint: Color(.systemGreen)))
     }
 }
 
@@ -342,10 +282,7 @@ private struct PrivacyCover: View {
             Rectangle()
                 .fill(.ultraThinMaterial)
                 .ignoresSafeArea()
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 44))
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
+            HopCuriousRabbitView(width: 132)
         }
         .accessibilityHidden(true)
     }

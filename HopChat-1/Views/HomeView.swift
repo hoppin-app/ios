@@ -46,8 +46,10 @@ enum ConversationNaming {
     }
 
     static func avatarURL(for conversationID: String, store: ConversationStore) -> URL? {
-        guard ConversationStore.groupID(from: conversationID) == nil,
-              let filename = store.contact(for: conversationID)?.avatarFilename else { return nil }
+        if let groupID = ConversationStore.groupID(from: conversationID) {
+            return store.group(id: groupID)?.avatarFilename.map { store.avatarURL($0) }
+        }
+        guard let filename = store.contact(for: conversationID)?.avatarFilename else { return nil }
         return store.avatarURL(filename)
     }
 
@@ -65,6 +67,7 @@ enum ConversationNaming {
         guard let message else { return String(localized: "No messages yet") }
         if message.isDeleted { return String(localized: "This message was deleted") }
         if message.kind == .image { return String(localized: "📷 Photo") }
+        if message.kind == .audio { return String(localized: "Voice message") }
         let body = message.translatedBody ?? message.body
         return body.isEmpty ? String(localized: "Message") : body
     }
@@ -89,27 +92,34 @@ struct ChatListView: View {
     @State private var confirmBulkDelete = false
 
     var body: some View {
+        // Built once per redraw: it walks every thread, and the empty check,
+        // toolbar, menu, selection bar and list all need it.
+        let visible = visibleConversations
         NavigationStack(path: $path) {
             Group {
-                if visibleConversations.isEmpty && archivedCount == 0 && !showingArchived {
+                if visible.isEmpty && archivedCount == 0 && !showingArchived {
                     emptyState
                 } else {
-                    list
+                    list(visible)
                 }
             }
             .appBackground()
+            // The tab bar shows only on the list: not over a chat (the composer
+            // sits there) nor in select mode (its action bar does). Set from
+            // the path so it slides back as the pop starts.
+            .toolbar(path.isEmpty && !isSelecting ? .visible : .hidden, for: .tabBar)
             .navigationTitle(showingArchived ? Text("Archived") : Text("Chats"))
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarLeading) { leadingToolbar }
+                ToolbarItemGroup(placement: .topBarLeading) { leadingToolbar(visible) }
                 ToolbarItem(placement: .principal) { connectionBadge }
                 ToolbarItem(placement: .primaryAction) {
                     if isSelecting {
                         Button {
-                            let all = Set(visibleConversations.map(\.id))
+                            let all = Set(visible.map(\.id))
                             selection = selection == all ? [] : all
                         } label: {
-                            Text(selection.count == visibleConversations.count && !selection.isEmpty
+                            Text(selection.count == visible.count && !selection.isEmpty
                                  ? "Deselect All" : "Select All")
                         }
                     } else {
@@ -123,7 +133,7 @@ struct ChatListView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if isSelecting { selectionBar }
+                if isSelecting { selectionBar(visible) }
             }
             .alert(Text("Delete \(selection.count) chats?"), isPresented: $confirmBulkDelete) {
                 Button("Delete", role: .destructive) {
@@ -162,15 +172,21 @@ struct ChatListView: View {
             .alert("Leave group?",
                    isPresented: Binding(get: { groupToLeave != nil },
                                         set: { if !$0 { groupToLeave = nil } })) {
-                Button("Leave", role: .destructive) {
+                Button("Leave and Keep History") {
                     if let groupID = groupToLeave?.groupID {
-                        Task { await kad.leaveGroup(groupID) }
+                        Task { await kad.leaveGroup(groupID, keepHistory: true) }
+                    }
+                    groupToLeave = nil
+                }
+                Button("Leave and Delete History", role: .destructive) {
+                    if let groupID = groupToLeave?.groupID {
+                        Task { await kad.leaveGroup(groupID, keepHistory: false) }
                     }
                     groupToLeave = nil
                 }
                 Button("Cancel", role: .cancel) { groupToLeave = nil }
             } message: {
-                Text("You'll stop receiving messages from this group.")
+                Text("You'll stop receiving messages from this group. Do you want to keep the chat history?")
             }
             .onAppear {
                 NotificationService.shared.setBadge(store.totalUnreadCount)
@@ -185,7 +201,7 @@ struct ChatListView: View {
     // MARK: Menu and selection
 
     @ViewBuilder
-    private var leadingToolbar: some View {
+    private func leadingToolbar(_ visible: [ConversationSummary]) -> some View {
         if isSelecting {
             Button {
                 endSelecting()
@@ -209,7 +225,7 @@ struct ChatListView: View {
                 } label: {
                     Label("Select Chats", systemImage: "checkmark.circle")
                 }
-                .disabled(visibleConversations.isEmpty)
+                .disabled(visible.isEmpty)
 
                 Button {
                     kad.markAllRead()
@@ -234,9 +250,9 @@ struct ChatListView: View {
         }
     }
 
-    private var selectionBar: some View {
+    private func selectionBar(_ visible: [ConversationSummary]) -> some View {
         let empty = selection.isEmpty
-        let hasUnread = visibleConversations.contains { selection.contains($0.id) && $0.unread > 0 }
+        let hasUnread = visible.contains { selection.contains($0.id) && $0.unread > 0 }
         return HStack {
             Button {
                 store.setArchived(!showingArchived, for: Array(selection))
@@ -326,7 +342,7 @@ struct ChatListView: View {
 
     // MARK: Rows
 
-    private var list: some View {
+    private func list(_ visible: [ConversationSummary]) -> some View {
         List {
             if !showingArchived, !isSelecting, archivedCount > 0, searchText.isEmpty {
                 archivedRow
@@ -334,14 +350,14 @@ struct ChatListView: View {
                     .listRowBackground(Color.clear)
             }
 
-            if visibleConversations.isEmpty, showingArchived {
+            if visible.isEmpty, showingArchived {
                 Text("No archived chats")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 120)
                     .listRowBackground(Color.clear)
             }
 
-            ForEach(visibleConversations) { conversation in
+            ForEach(visible) { conversation in
                 row(for: conversation)
                 .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 .listRowBackground(Color.clear)
@@ -373,7 +389,8 @@ struct ChatListView: View {
                         Label("Delete", systemImage: "trash")
                     }
 
-                    if conversation.isGroup {
+                    if let groupID = conversation.groupID,
+                       store.group(id: groupID)?.isActive == true {
                         Button {
                             groupToLeave = conversation
                         } label: {
@@ -554,7 +571,7 @@ struct ChatListView: View {
         ConversationSummary(
             id: conversationID,
             title: group.name.isEmpty ? String(localized: "Group") : group.name,
-            avatarURL: nil,
+            avatarURL: group.avatarFilename.map { store.avatarURL($0) },
             isGroup: true,
             peerPhone: nil,
             groupID: group.id,
@@ -574,6 +591,7 @@ struct ChatListRow: View {
 
     let conversation: ConversationSummary
     let presence: PresenceStatus?
+    
 
     private var hasUnread: Bool { conversation.unread > 0 }
 
@@ -656,82 +674,65 @@ struct ChatListRow: View {
 
 // MARK: - New conversation sheet
 
+/// Laid out like the profile and Add Contact screens: the big two-line
+/// title, a black New group tile beside an Add contact tile, the people you
+/// talked to last, then everyone in one card.
 struct NewConversationSheet: View {
 
     let onPick: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var store = ConversationStore.shared
+    // Not observed: the store publishes on every message, and this sheet
+    // only cares when the contact list changes (see `.onReceive` below).
+    private let store = ConversationStore.shared
     @State private var searchText = ""
     @State private var showNewGroup = false
+    @State private var showAddContact = false
+    /// Unblocked contacts, sorted once per change to the list rather than
+    /// on every redraw or keystroke.
+    @State private var available: [Contact] = []
+    @State private var recent: [Contact] = []
 
-    private var contacts: [Contact] {
-        let available = store.contacts
-            .filter { !$0.isBlocked }
-            .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return available }
-        return available.filter {
-            $0.displayName.localizedCaseInsensitiveContains(query) || $0.phone.contains(query)
-        }
-    }
+    /// Below this many contacts the Recent row would only repeat the list.
+    private static let recentThreshold = 4
+    private static let recentLimit = 8
+
+    private var query: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Button {
-                        showNewGroup = true
-                    } label: {
-                        Label {
-                            Text("New group")
-                                .font(.body)
-                        } icon: {
-                            Image(systemName: "person.3.fill")
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        .frame(minHeight: 44)
-                    }
-                }
+        let shown = query.isEmpty ? available : available.filter {
+            $0.displayName.localizedCaseInsensitiveContains(query) || $0.phone.contains(query)
+        }
 
-                Section {
-                    if contacts.isEmpty {
-                        Text("No contacts yet. Add someone from the People tab first.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(contacts) { contact in
-                            Button {
-                                onPick(ConversationStore.conversationID(peer: contact.phone))
-                            } label: {
-                                HStack(spacing: 12) {
-                                    AvatarView(name: contact.displayName,
-                                               imageURL: contact.avatarFilename.map { store.avatarURL($0) },
-                                               size: 40)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(contact.displayName)
-                                            .font(.body)
-                                            .foregroundStyle(.primary)
-                                        if contact.displayName != contact.phone {
-                                            Text(contact.phone)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                }
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                            }
-                        }
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    hero
+                    tiles
+                    if query.isEmpty && !recent.isEmpty {
+                        sectionLabel(String(localized: "Recent"))
+                        recentRow(recent)
                     }
-                } header: {
-                    Text("New chat")
+                    if !available.isEmpty {
+                        sectionLabel(query.isEmpty
+                                     ? String(localized: "All contacts · \(available.count)")
+                                     : String(localized: "Results · \(shown.count)"))
+                    }
+                    contactCard(shown, hasContacts: !available.isEmpty)
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
             }
+            .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .appBackground()
-            .navigationTitle(Text("New conversation"))
             .navigationBarTitleDisplayMode(.inline)
+            .onReceive(store.$contacts) { contacts in
+                available = contacts
+                    .filter { $0.isSaved && !$0.isBlocked }
+                    .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+                recent = available.count >= Self.recentThreshold ? recentContacts(available) : []
+            }
             .searchable(text: $searchText, prompt: Text("Search contacts"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -743,7 +744,185 @@ struct NewConversationSheet: View {
                     onPick(ConversationStore.conversationID(group: group.id))
                 }
             }
+            .sheet(isPresented: $showAddContact) {
+                ContactAddView()
+            }
         }
+    }
+
+    // MARK: Hero
+
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("New")
+                .foregroundStyle(Palette.ink)
+            Text("chat")
+                .foregroundStyle(Palette.muted)
+        }
+        .font(.system(size: 40, weight: .bold))
+        .tracking(-1)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("New conversation"))
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    // MARK: Tiles
+
+    private var tiles: some View {
+        HStack(spacing: 12) {
+            Button { showNewGroup = true } label: {
+                tile(String(localized: "New group"), symbol: "person.3.fill", inked: true)
+            }
+            .buttonStyle(.plain)
+
+            Button { showAddContact = true } label: {
+                tile(String(localized: "Add contact"), symbol: "person.crop.circle.badge.plus", inked: false)
+            }
+            .buttonStyle(.plain)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func tile(_ title: String, symbol: String, inked: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let content = VStack(alignment: .leading) {
+            Image(systemName: symbol).font(.title2)
+            Spacer(minLength: 12)
+            Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+
+        if inked {
+            content
+                .foregroundStyle(Palette.onInk)
+                .background(Palette.inkFill, in: shape)
+                .contentShape(shape)
+        } else {
+            content
+                .foregroundStyle(Palette.ink)
+                .hopCard(24)
+                .contentShape(shape)
+        }
+    }
+
+    // MARK: Recent
+
+    /// Contacts with a 1:1 thread, latest message first.
+    private func recentContacts(_ available: [Contact]) -> [Contact] {
+        let dated = available.compactMap { contact -> (Contact, Date)? in
+            guard let last = store.lastMessage(ConversationStore.conversationID(peer: contact.phone))
+            else { return nil }
+            return (contact, last.timestamp)
+        }
+        return dated.sorted { $0.1 > $1.1 }.prefix(Self.recentLimit).map(\.0)
+    }
+
+    private func recentRow(_ recent: [Contact]) -> some View {
+        ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(recent) { contact in
+                    Button { pick(contact) } label: {
+                        VStack(spacing: 6) {
+                            AvatarView(name: contact.displayName,
+                                       imageURL: avatarURL(contact),
+                                       size: 56)
+                            Text(firstName(contact.displayName))
+                                .font(.caption)
+                                .foregroundStyle(Palette.ink)
+                                .lineLimit(1)
+                        }
+                        .frame(width: 64)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(contact.displayName))
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    // MARK: All contacts
+
+    @ViewBuilder
+    private func contactCard(_ shown: [Contact], hasContacts: Bool) -> some View {
+        if shown.isEmpty {
+            Text(hasContacts
+                 ? String(localized: "No contacts match “\(query)”.")
+                 : String(localized: "No contacts yet. Add someone to start chatting."))
+                .font(.subheadline)
+                .foregroundStyle(Palette.muted)
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .hopCard(20)
+        } else {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(shown.enumerated()), id: \.element.id) { index, contact in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(Palette.hairline)
+                            .frame(height: 1)
+                            .padding(.leading, 66)
+                    }
+                    contactRow(contact)
+                }
+            }
+            .hopCard(20)
+        }
+    }
+
+    private func contactRow(_ contact: Contact) -> some View {
+        Button { pick(contact) } label: {
+            HStack(spacing: 12) {
+                AvatarView(name: contact.displayName, imageURL: avatarURL(contact), size: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(contact.displayName)
+                        .font(.body)
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    if contact.displayName != contact.phone {
+                        Text(contact.phone)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Helpers
+
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(Palette.muted)
+            .padding(.horizontal, 4)
+            .padding(.top, 8)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func avatarURL(_ contact: Contact) -> URL? {
+        contact.avatarFilename.map { store.avatarURL($0) }
+    }
+
+    private func firstName(_ name: String) -> String {
+        name.split(separator: " ").first.map(String.init) ?? name
+    }
+
+    private func pick(_ contact: Contact) {
+        onPick(ConversationStore.conversationID(peer: contact.phone))
     }
 }
 

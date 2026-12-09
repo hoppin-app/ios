@@ -51,6 +51,7 @@ nonisolated enum ServiceError: LocalizedError, Equatable {
     case notRegistered
     case invalidPhone
     case notOnhoppin
+    case contactAlreadyExists
     case blocked
     case keyChangeUnacknowledged
     case tooManyMembers
@@ -84,6 +85,8 @@ nonisolated enum ServiceError: LocalizedError, Equatable {
             return String(localized: "That doesn't look like a valid phone number.")
         case .notOnhoppin:
             return String(localized: "That number isn't on hoppin yet.")
+        case .contactAlreadyExists:
+            return String(localized: "This number is already in your contacts.")
         case .blocked:
             return String(localized: "You've blocked this contact.")
         case .keyChangeUnacknowledged:
@@ -155,6 +158,7 @@ final class KademliaService: ObservableObject {
     /// Which addresses a contact may be dialled at. Injected so tests can use
     /// loopback; in the app it is always `DirectAddress.isGloballyRoutable`.
     private let isDialableAddress: (String) -> Bool
+    private let profilePhoto: @MainActor () throws -> Data?
 
     init(crypto: CryptoManager,
          trust: TrustStore,
@@ -162,7 +166,11 @@ final class KademliaService: ObservableObject {
          serverFactory: ((CryptoManager) -> ServerClient)? = nil,
          enableLAN: Bool = true,
          mesh: MeshDelivering? = nil,
-         dialableAddresses: @escaping (String) -> Bool = DirectAddress.isGloballyRoutable) {
+         dialableAddresses: @escaping (String) -> Bool = DirectAddress.isGloballyRoutable,
+         profilePhoto: @escaping @MainActor () throws -> Data? = {
+             guard let filename = SelfProfilePhoto.filename else { return nil }
+             return try Data(contentsOf: ConversationStore.shared.avatarURL(filename))
+         }) {
         self.crypto = crypto
         self.trust = trust
         self.store = store
@@ -172,6 +180,7 @@ final class KademliaService: ObservableObject {
         self.enableLAN = enableLAN
         self.mesh = mesh
         self.isDialableAddress = dialableAddresses
+        self.profilePhoto = profilePhoto
         self.routing = RoutingTable(localID: NodeID.from(phone: crypto.certificate?.phone ?? "unregistered"))
     }
 
@@ -248,6 +257,8 @@ final class KademliaService: ObservableObject {
     private var lastHeardFrom: [String: Date] = [:]
     /// Contacts we already announced our profile to this launch.
     private var profileAnnouncedTo: Set<String> = []
+    private var profileAnnouncementsPending: Set<String> = []
+    private var profileAnnouncementsInFlight: Set<String> = []
     private var typingTimers: [String: Task<Void, Never>] = [:]
     private var lastTypingSentAt: [String: Date] = [:]
 
@@ -492,16 +503,19 @@ final class KademliaService: ObservableObject {
             throw ServiceError.invalidPhone
         }
 
-        if let existing = store.contact(for: phone) {
-            if let name, !name.isEmpty, existing.name != name {
-                store.renameContact(phone: phone, newName: name)
-            }
-            _ = await ensureCertificate(for: phone, force: true)
-            await announceProfileIfNeeded(to: phone)
-            return store.contact(for: phone) ?? existing
-        }
+        if matchingContact(phone)?.isSaved == true { throw ServiceError.contactAlreadyExists }
 
-        guard await ensureCertificate(for: phone, force: true) != nil else {
+        let certificate = await ensureCertificate(for: phone, force: true)
+        if let existing = matchingContact(phone) {
+            guard !existing.isSaved else { throw ServiceError.contactAlreadyExists }
+            guard certificate != nil else { throw ServiceError.notOnhoppin }
+            guard let saved = store.savePendingContact(phone: existing.phone, name: name) else {
+                throw ServiceError.unavailable
+            }
+            await announceProfileIfNeeded(to: phone)
+            return saved
+        }
+        guard certificate != nil else {
             throw ServiceError.notOnhoppin
         }
 
@@ -511,6 +525,11 @@ final class KademliaService: ObservableObject {
         store.addContact(contact)
         await announceProfileIfNeeded(to: phone)
         return contact
+    }
+
+    private func matchingContact(_ phone: String) -> Contact? {
+        let matches = store.contacts.filter { PhoneNumber.normalize($0.phone) == phone }
+        return matches.first(where: \.isSaved) ?? matches.first
     }
 
     // MARK: - Sending
@@ -559,9 +578,48 @@ final class KademliaService: ObservableObject {
                                     imageFilename: filename,
                                     status: .pending,
                                     isFromMe: true,
-                                    replyToID: replyToID)
+                                    replyToID: replyToID,
+                                    imageSize: ImagePixelSize.of(jpeg))
         guard store.appendMessage(message) else { return }
         await deliverStoredMessage(messageID: messageID, conversationID: conversationID)
+    }
+
+    @discardableResult
+    func sendAudio(_ audio: Data, to conversationID: String, replyingTo replyToID: String? = nil) async -> Bool {
+        guard isRegistered else {
+            lastError = ServiceError.unavailable.errorDescription
+            return false
+        }
+        guard !audio.isEmpty, audio.count <= ChatPayload.maxAudioBytes else {
+            lastError = String(localized: "That voice message is empty or too large to send.")
+            return false
+        }
+        let messageID = UUID().uuidString
+        let filename: String
+        do {
+            filename = try store.saveAudio(audio, id: messageID)
+        } catch {
+            Log.store.error("Could not save outgoing audio: \(String(describing: error), privacy: .public)")
+            lastError = String(localized: "Couldn't save that voice message.")
+            return false
+        }
+        let message = StoredMessage(id: messageID,
+                                    conversationID: conversationID,
+                                    fromPhone: myPhone,
+                                    toPhone: recipientLabel(for: conversationID),
+                                    kind: .audio,
+                                    body: "",
+                                    audioFilename: filename,
+                                    status: .pending,
+                                    isFromMe: true,
+                                    replyToID: replyToID)
+        guard store.appendMessage(message) else {
+            store.deleteAudio(filename)
+            lastError = String(localized: "Couldn't save that voice message.")
+            return false
+        }
+        await deliverStoredMessage(messageID: messageID, conversationID: conversationID)
+        return true
     }
 
     /// Builds the payload for a stored message and fans it out to every
@@ -590,6 +648,28 @@ final class KademliaService: ObservableObject {
                                   imageJPEGBase64: data.base64EncodedString(),
                                   groupID: groupID,
                                   replyToID: message.replyToID)
+        case .audio:
+            guard let filename = message.audioFilename else {
+                Log.store.error("Outgoing voice message has no audio file")
+                store.updateStatus(messageID: messageID, conversationID: conversationID, to: .failed)
+                return
+            }
+            do {
+                let data = try Data(contentsOf: store.audioURL(filename))
+                payload = ChatPayload(kind: isGroup ? .groupAudio : .audio,
+                                      audioM4ABase64: data.base64EncodedString(),
+                                      groupID: groupID,
+                                      replyToID: message.replyToID)
+                guard payload.isWellFormed else {
+                    Log.store.error("Outgoing voice message is empty or too large")
+                    store.updateStatus(messageID: messageID, conversationID: conversationID, to: .failed)
+                    return
+                }
+            } catch {
+                Log.store.error("Could not read outgoing audio: \(String(describing: error), privacy: .public)")
+                store.updateStatus(messageID: messageID, conversationID: conversationID, to: .failed)
+                return
+            }
         case .system:
             return
         }
@@ -613,6 +693,9 @@ final class KademliaService: ObservableObject {
         for recipient in recipients {
             if let route = await sendPayload(payload, to: recipient, envelopeID: messageID) {
                 routes.append(route)
+                if !isGroup {
+                    Task { [weak self] in await self?.announceProfileIfNeeded(to: recipient) }
+                }
             }
         }
 
@@ -706,7 +789,7 @@ final class KademliaService: ObservableObject {
         //    rings their phone; receipts and updates wait for the next open.
         do {
             try await server.deposit(envelope, notify: payload.isStoredMessage)
-            connectionState = .online
+            setOnline()
             return .relay
         } catch let error as ServerError {
             Log.net.debug("Relay deposit failed: \(String(describing: error), privacy: .public)")
@@ -738,7 +821,7 @@ final class KademliaService: ObservableObject {
                 guard let resealed = try? reseal(envelope, payload: payload, to: phone) else { return nil }
                 do {
                     try await server.deposit(resealed, notify: payload.isStoredMessage)
-                    connectionState = .online
+                    setOnline()
                     return .relay
                 } catch {
                     connectionState = .offline
@@ -831,7 +914,7 @@ final class KademliaService: ObservableObject {
     private func decideTrust(_ certificate: IdentityCertificate, for phone: String) -> TrustDecision {
         switch trust.evaluate(certificate) {
         case .trusted:
-            trust.updatePinnedCertificate(certificate)
+            // evaluate() already refreshed the pin with this certificate.
             return .ok(certificate)
         case .newContact:
             return .ok(certificate)
@@ -876,8 +959,27 @@ final class KademliaService: ObservableObject {
         return recipients.allSatisfy { phone in
             guard !trust.hasPendingKeyChange(phone),
                   let cert = trust.pinnedCertificate(for: phone) else { return false }
-            return cert.isValid(serverKeyBase64: server.serverKeyBase64, now: now)
+            return isPinnedCertificateValid(cert)
         }
+    }
+
+    /// Certificates whose signature already verified against a server key.
+    /// The chat screen asks on every redraw, and a group asks once per
+    /// member; an Ed25519 check each time added up. Keyed by the signed
+    /// fields plus the signature, so a changed field never reuses a pass.
+    /// Only passes are kept; the time window is still checked every call.
+    private var verifiedCertificates: [String: String] = [:]
+
+    private func isPinnedCertificateValid(_ cert: IdentityCertificate) -> Bool {
+        let serverKey = server.serverKeyBase64
+        let key = (cert.signedFields + [cert.sig]).joined(separator: "\u{1F}")
+        if cert.v == 1, verifiedCertificates[key] == serverKey {
+            let t = Int64(now.timeIntervalSince1970)
+            return t >= cert.issuedAt - 300 && t < cert.expiresAt
+        }
+        guard cert.isValid(serverKeyBase64: serverKey, now: now) else { return false }
+        verifiedCertificates[key] = serverKey
+        return true
     }
 
     // MARK: - Relay loop (contract §7)
@@ -895,7 +997,7 @@ final class KademliaService: ObservableObject {
                 }
 
                 let envelopes = try await server.fetch(wait: AppConfig.relayFetchWait, max: 50)
-                connectionState = .online
+                setOnline()
                 if envelopes.isEmpty {
                     relayBackoff.reset()
                     continue
@@ -1137,14 +1239,16 @@ final class KademliaService: ObservableObject {
                        viaLAN: Bool,
                        route: MessageRoute) async -> IngestOutcome {
         switch payload.kind {
-        case .text, .image:
+        case .text, .image, .audio:
             return await receiveMessage(payload, from: sender, envelopeID: envelopeID,
                                         conversationID: ConversationStore.conversationID(peer: sender),
                                         route: route)
 
-        case .groupText, .groupImage:
+        case .groupText, .groupImage, .groupAudio:
             guard let groupID = payload.groupID,
                   let group = store.group(id: groupID),
+                  group.isActive,
+                  group.members.contains(myPhone),
                   group.members.contains(sender) else {
                 Log.net.error("Group message dropped: sender is not a member")
                 return .rejected
@@ -1176,6 +1280,7 @@ final class KademliaService: ObservableObject {
             }
 
         case .profile:
+            ensureContactExists(sender)
             applyProfile(payload, from: sender)
 
         case .groupCreate, .groupUpdate, .groupLeave:
@@ -1198,6 +1303,8 @@ final class KademliaService: ObservableObject {
         ensureContactExists(sender)
 
         var imageFilename: String?
+        var imageSize: CGSize?
+        var audioFilename: String?
         var body = payload.text ?? ""
         let kind: MessageKind
 
@@ -1209,9 +1316,23 @@ final class KademliaService: ObservableObject {
             }
             do {
                 imageFilename = try store.saveImage(data, id: envelopeID)
+                imageSize = ImagePixelSize.of(data)
             } catch {
                 // Disk problem, not a bad message: keep it on the relay.
                 Log.store.error("Could not save incoming image: \(String(describing: error), privacy: .public)")
+                return .retryLater
+            }
+            body = ""
+        } else if payload.kind == .audio || payload.kind == .groupAudio {
+            kind = .audio
+            guard let b64 = payload.audioM4ABase64, let data = Data(base64Encoded: b64) else {
+                Log.net.error("Voice message dropped: payload is not decodable")
+                return .rejected
+            }
+            do {
+                audioFilename = try store.saveAudio(data, id: envelopeID)
+            } catch {
+                Log.store.error("Could not save incoming audio: \(String(describing: error), privacy: .public)")
                 return .retryLater
             }
             body = ""
@@ -1226,20 +1347,27 @@ final class KademliaService: ObservableObject {
                                     kind: kind,
                                     body: body,
                                     imageFilename: imageFilename,
+                                    audioFilename: audioFilename,
                                     timestamp: Date(timeIntervalSince1970: TimeInterval(payload.sentAt)),
                                     status: .delivered,
                                     isFromMe: false,
                                     isRead: false,
                                     replyToID: payload.replyToID,
-                                    route: route)
+                                    route: route,
+                                    imageSize: imageSize)
 
         // Persist first — never block receipt or storage on translation.
         // A duplicate id means we already have it: finished, safe to ack.
         guard store.appendMessage(message) else { return .accepted }
 
+        if payload.kind == .text || payload.kind == .image || payload.kind == .audio {
+            Task { [weak self] in await self?.announceProfileIfNeeded(to: sender) }
+        }
+
         // Notification.
         let title = store.contact(for: sender)?.name ?? sender
-        let preview = kind == .image ? String(localized: "Photo") : body
+        let preview = kind == .image ? String(localized: "Photo")
+            : kind == .audio ? String(localized: "Voice message") : body
         NotificationService.shared.postIncoming(conversationID: conversationID,
                                                 title: title,
                                                 body: preview)
@@ -1384,7 +1512,7 @@ final class KademliaService: ObservableObject {
 
         // Keep the v1 rule: only auto-name a contact the user never named.
         if let announced = payload.displayName, !announced.isEmpty,
-           let contact = store.contact(for: sender), contact.name == sender {
+           let contact = store.contact(for: sender), contact.isSaved, contact.name == sender {
             store.renameContact(phone: sender, newName: announced)
         }
     }
@@ -1422,6 +1550,9 @@ final class KademliaService: ObservableObject {
             }
             if let admins = payload.groupAdmins { group.admins = admins }
             store.upsertGroup(group)
+            if let b64 = payload.avatarJPEGBase64 {
+                store.setGroupAvatar(groupId: group.id, avatar: b64.isEmpty ? nil : Data(base64Encoded: b64))
+            }
 
         case .groupLeave:
             guard var group = existing, group.members.contains(sender) else { return }
@@ -1462,7 +1593,8 @@ final class KademliaService: ObservableObject {
 
     private func ensureContactExists(_ phone: String) {
         guard store.contact(for: phone) == nil, phone != myPhone else { return }
-        store.addContact(Contact(phone: phone, name: phone, addedAt: Date()))
+        store.addContact(Contact(phone: phone, name: phone, addedAt: Date(),
+                                 isPendingContact: true))
     }
 
     // MARK: - Receipts
@@ -1570,6 +1702,9 @@ final class KademliaService: ObservableObject {
     private func retryLoop() async {
         while !Task.isCancelled && isRunning {
             await retryPending()
+            for phone in profileAnnouncementsPending {
+                await announceProfileIfNeeded(to: phone)
+            }
             try? await Task.sleep(nanoseconds: 30_000_000_000)
         }
     }
@@ -1654,6 +1789,16 @@ final class KademliaService: ObservableObject {
         await broadcastGroup(group, kind: .groupUpdate,
                              to: existingMembers.filter { $0 != myPhone }.sorted())
         await broadcastGroup(group, kind: .groupCreate, to: newcomers.sorted())
+
+        // The photo goes separately, so the create stays small enough for the mesh.
+        if let filename = store.group(id: groupID)?.avatarFilename,
+           let jpeg = try? Data(contentsOf: store.avatarURL(filename)) {
+            var payload = groupPayload(group, kind: .groupUpdate)
+            payload.avatarJPEGBase64 = jpeg.base64EncodedString()
+            for phone in newcomers {
+                _ = await sendPayload(payload, to: phone, envelopeID: UUID().uuidString)
+            }
+        }
     }
 
     func removeMember(_ phone: String, from groupID: String) async throws {
@@ -1671,14 +1816,31 @@ final class KademliaService: ObservableObject {
             _ = await sendPayload(payload, to: normalized, envelopeID: UUID().uuidString)
         }
     }
+    
+    /// Admins only. nil removes the photo for everyone.
+    func setGroupPhoto(_ jpeg: Data?, for groupID: String) async throws {
+        let group = try requireAdminGroup(groupID)
+        if let jpeg, jpeg.count > ChatPayload.maxAvatarBytes { throw ServiceError.unavailable }
+        store.setGroupAvatar(groupId: groupID, avatar: jpeg)
+        var payload = groupPayload(group, kind: .groupUpdate)
+        // "" tells members the photo was removed; nil would mean "unchanged".
+        payload.avatarJPEGBase64 = jpeg?.base64EncodedString() ?? ""
+        for member in group.members where member != myPhone {
+            _ = await sendPayload(payload, to: member, envelopeID: UUID().uuidString)
+        }
+    }
 
-    func leaveGroup(_ groupID: String) async {
-        guard var group = store.group(id: groupID) else { return }
+    func leaveGroup(_ groupID: String, keepHistory: Bool) async {
+        guard var group = store.group(id: groupID),
+              group.isActive, group.members.contains(myPhone) else { return }
         let others = group.members.filter { $0 != myPhone }
         group.members.removeAll { $0 == myPhone }
         group.admins.removeAll { $0 == myPhone }
         group.isActive = false
         store.upsertGroup(group)
+        if !keepHistory {
+            store.deleteConversation(ConversationStore.conversationID(group: groupID))
+        }
 
         let payload = ChatPayload(kind: .groupLeave, groupID: groupID)
         for member in others {
@@ -1717,35 +1879,64 @@ final class KademliaService: ObservableObject {
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         UserDefaults.standard.set(trimmed, forKey: AppConfig.Keys.displayName)
 
-        if let avatarJPEG, avatarJPEG.count > ChatPayload.maxAvatarBytes {
+        let currentPhoto: Data?
+        do {
+            currentPhoto = try avatarJPEG ?? profilePhoto()
+        } catch {
+            Log.store.error("Could not read profile photo: \(String(describing: error), privacy: .public)")
+            return
+        }
+        if let currentPhoto, currentPhoto.count > ChatPayload.maxAvatarBytes {
             lastError = String(localized: "That profile photo is too large.")
             return
         }
 
         let payload = ChatPayload(kind: .profile,
                                   displayName: trimmed,
-                                  avatarJPEGBase64: avatarJPEG?.base64EncodedString())
+                                  avatarJPEGBase64: currentPhoto?.base64EncodedString())
         for contact in store.contacts where !contact.isBlocked {
             if await sendPayload(payload, to: contact.phone, envelopeID: UUID().uuidString) != nil {
                 profileAnnouncedTo.insert(contact.phone)
+                profileAnnouncementsPending.remove(contact.phone)
             }
         }
     }
 
     /// Sends our profile to a contact the first time we talk to them.
     private func announceProfileIfNeeded(to phone: String) async {
-        guard !profileAnnouncedTo.contains(phone) else { return }
+        guard !profileAnnouncedTo.contains(phone), !store.isBlocked(phone),
+              profileAnnouncementsInFlight.insert(phone).inserted else { return }
+        profileAnnouncementsPending.insert(phone)
+        defer { profileAnnouncementsInFlight.remove(phone) }
         let name = UserDefaults.standard.string(forKey: AppConfig.Keys.displayName) ?? ""
-        guard !name.isEmpty else { return }
-        profileAnnouncedTo.insert(phone)
-        let payload = ChatPayload(kind: .profile, displayName: name)
-        _ = await sendPayload(payload, to: phone, envelopeID: UUID().uuidString)
+        let avatar: Data?
+        do {
+            avatar = try profilePhoto()
+        } catch {
+            Log.store.error("Could not read profile photo: \(String(describing: error), privacy: .public)")
+            return
+        }
+        guard !name.isEmpty || avatar != nil else {
+            profileAnnouncementsPending.remove(phone)
+            return
+        }
+        let payload = ChatPayload(kind: .profile, displayName: name,
+                                  avatarJPEGBase64: avatar?.base64EncodedString())
+        guard payload.isWellFormed else {
+            Log.store.error("Profile photo is too large to announce")
+            return
+        }
+        if await sendPayload(payload, to: phone, envelopeID: UUID().uuidString) != nil {
+            profileAnnouncedTo.insert(phone)
+            profileAnnouncementsPending.remove(phone)
+        }
     }
 
     // MARK: - Block / report / delete account
 
     func block(phone: String) {
         store.setBlocked(phone, true)
+        profileAnnouncementsPending.remove(phone)
         routing.remove(phone: phone)
         updatePresence()
     }
@@ -1801,6 +1992,8 @@ final class KademliaService: ObservableObject {
         certificateRefreshedAt.removeAll()
         lastHeardFrom.removeAll()
         profileAnnouncedTo.removeAll()
+        profileAnnouncementsPending.removeAll()
+        profileAnnouncementsInFlight.removeAll()
         myPhone = ""
         isRegistered = false
         legacyPhoneHint = nil
@@ -2168,6 +2361,12 @@ final class KademliaService: ObservableObject {
 
     // MARK: - Presence (contract §17 — nothing is reported to the server)
 
+    /// Every send and poll confirms we're online. Only publish the change,
+    /// not each confirmation, or every screen watching redraws each time.
+    private func setOnline() {
+        if connectionState != .online { connectionState = .online }
+    }
+
     private func updatePresence() {
         var map: [String: PresenceStatus] = [:]
         for contact in store.contacts {
@@ -2176,7 +2375,8 @@ final class KademliaService: ObservableObject {
         for peer in routing.allPeers where map[peer.phone] == nil {
             map[peer.phone] = presence(for: peer.phone)
         }
-        presenceMap = map
+        // Assigning an equal map still tells every observer to redraw.
+        if map != presenceMap { presenceMap = map }
     }
 
     private func presence(for phone: String) -> PresenceStatus {

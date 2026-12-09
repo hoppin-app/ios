@@ -4,14 +4,13 @@
 //
 //  The website's look (website/app/globals.css), so the app and hoppin.chat
 //  read as one thing: a cool near-white page (near-black in dark mode), ink
-//  buttons and links, and the icon's violet kept rare. Every colour here is a
+//  buttons and links, and one violet accent kept rare. Every colour here is a
 //  colour set in Assets.xcassets holding the website's light and dark values.
 //
 //  The catalogue's AccentColor, which every system tint follows (list
 //  buttons, links, the text cursor), is the ink, so nothing turns violet by
 //  accident. The violet is used on purpose and only for marks: your own
-//  bubbles until you pick another colour, unread counts, the hoppin mark.
-//  Never for text.
+//  bubbles until you pick another colour, unread counts. Never for text.
 //
 
 import SwiftUI
@@ -27,8 +26,13 @@ nonisolated enum Palette {
     static let ink = Color("HopInk")
     /// Text and icons on ink.
     static let onInk = Color("HopOnInk")
-    /// The icon's violet, for marks only: the hoppin mark, onboarding's
-    /// icons. Lavender in dark mode. Never for text.
+    /// What ink fills use: the app icon's rabbit grey, lighter at the top,
+    /// soft grey to near-black in light mode and white to silver in dark.
+    /// Text on it is still `onInk`.
+    static let inkFill = LinearGradient(colors: [Color("HopRabbitTop"), Color("HopRabbitBottom")],
+                                        startPoint: .top, endPoint: .bottom)
+    /// The violet accent, for marks only. Lavender in dark mode. Never for
+    /// text. (The logo itself is grey and never tinted.)
     static let accent = Color("HopAccent")
     /// A wash of violet behind a violet mark. Never a background.
     static let accentSoft = Color("HopAccentSoft")
@@ -57,7 +61,7 @@ struct InkButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(Palette.onInk)
-            .background(Palette.ink, in: Capsule())
+            .background(Palette.inkFill, in: Capsule())
             .contentShape(Capsule())
             .opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.35)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)

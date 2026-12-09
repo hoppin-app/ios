@@ -113,6 +113,11 @@ struct PeopleView: View {
     private var sort: PeopleSort { PeopleSort(rawValue: sortRaw) ?? .name }
 
     var body: some View {
+        // One sort and one pass per redraw, instead of a sort for each list.
+        let groups = partitioned
+        let pendingKeyChangeContacts = groups.pending
+        let activeContacts = groups.active
+        let blockedContacts = groups.blocked
         NavigationStack {
             List {
                 Group {
@@ -184,21 +189,12 @@ struct PeopleView: View {
                     .accessibilityLabel(Text("More"))
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button {
-                            prefill = nil
-                            showAddByNumber = true
-                        } label: {
-                            Label("Enter a Number", systemImage: "keyboard")
-                        }
-                        Button {
-                            showImportPicker = true
-                        } label: {
-                            Label("Import from Contacts", systemImage: "person.crop.circle.badge.plus")
-                        }
+                    Button {
+                        prefill = nil
+                        showAddByNumber = true
                     } label: {
-                        Image(systemName: "plus")
-                            .frame(minWidth: 44, minHeight: 44)
+                    Image(systemName: "plus")
+                        .frame(minWidth: 44, minHeight: 44)
                     }
                     .accessibilityLabel(Text("Add contact"))
                 }
@@ -269,15 +265,16 @@ struct PeopleView: View {
     }
 
     private var matching: [Contact] {
+        let contacts = store.contacts.filter { $0.isSaved || $0.isBlocked }
         let byName: (Contact, Contact) -> Bool = {
             $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
         }
         let all: [Contact]
         switch sort {
         case .name:
-            all = store.contacts.sorted(by: byName)
+            all = contacts.sorted(by: byName)
         case .recent:
-            all = store.contacts.sorted { $0.addedAt != $1.addedAt ? $0.addedAt > $1.addedAt : byName($0, $1) }
+            all = contacts.sorted { $0.addedAt != $1.addedAt ? $0.addedAt > $1.addedAt : byName($0, $1) }
         case .online:
             let rank: (Contact) -> Int = {
                 switch kad.presenceMap[$0.phone] ?? .offline {
@@ -286,7 +283,7 @@ struct PeopleView: View {
                 case .offline: return 2
                 }
             }
-            all = store.contacts.sorted { rank($0) != rank($1) ? rank($0) < rank($1) : byName($0, $1) }
+            all = contacts.sorted { rank($0) != rank($1) ? rank($0) < rank($1) : byName($0, $1) }
         }
         let query = searchText.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return all }
@@ -297,16 +294,16 @@ struct PeopleView: View {
         }
     }
 
-    private var pendingKeyChangeContacts: [Contact] {
-        matching.filter { !$0.isBlocked && trust.pendingKeyChanges.contains($0.phone) }
-    }
-
-    private var activeContacts: [Contact] {
-        matching.filter { !$0.isBlocked && !trust.pendingKeyChanges.contains($0.phone) }
-    }
-
-    private var blockedContacts: [Contact] {
-        matching.filter(\.isBlocked)
+    /// The matching contacts split into the three sections, keeping order.
+    private var partitioned: (pending: [Contact], active: [Contact], blocked: [Contact]) {
+        var pending: [Contact] = [], active: [Contact] = [], blocked: [Contact] = []
+        let changed = trust.pendingKeyChanges
+        for contact in matching {
+            if contact.isBlocked { blocked.append(contact) }
+            else if changed.contains(contact.phone) { pending.append(contact) }
+            else { active.append(contact) }
+        }
+        return (pending, active, blocked)
     }
 }
 

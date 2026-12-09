@@ -43,10 +43,13 @@ private struct LANPair {
         access looks unavailable here. Skipping the LAN delivery suite.
         """
 
-    static func make(alicePhone: String, bobPhone: String) async throws -> LANPair {
+    static func make(alicePhone: String, bobPhone: String,
+                     alicePhoto: Data? = nil, bobPhoto: Data? = nil) async throws -> LANPair {
         let server = Curve25519.Signing.PrivateKey()
-        let alice = try await ServiceHarness.running(phone: alicePhone, serverKey: server)
-        let bob = try await ServiceHarness.running(phone: bobPhone, serverKey: server)
+        let alice = try await ServiceHarness.running(phone: alicePhone, serverKey: server,
+                                                     profilePhoto: { alicePhoto })
+        let bob = try await ServiceHarness.running(phone: bobPhone, serverKey: server,
+                                                   profilePhoto: { bobPhoto })
         #expect(alice.service.isRegistered)
         #expect(bob.service.isRegistered)
         return LANPair(alice: alice, bob: bob)
@@ -185,6 +188,66 @@ private final class SilentPeer: @unchecked Sendable {
 @MainActor
 @Suite("LAN — direct delivery without a server", .serialized, .timeLimit(.minutes(2)))
 struct LANDeliveryTests {
+
+    @Test("new contacts exchange their existing profile photos")
+    func newContactProfilePhotos() async throws {
+        let alicePhoto = Data([1, 2, 3])
+        let bobPhoto = Data([4, 5, 6])
+        let pair = try await LANPair.make(alicePhone: "+351910000091",
+                                          bobPhone: "+351910000092",
+                                          alicePhoto: alicePhoto, bobPhoto: bobPhoto)
+        defer { pair.stop() }
+
+        guard try await pair.discover() else {
+            withKnownIssue(LANPair.skipComment) { Issue.record("Bonjour unavailable") }
+            return
+        }
+
+        _ = try await pair.alice.service.addContact(phone: pair.bob.phone, name: nil)
+        let profileArrived = await waitUntil(timeout: 10) {
+            pair.bob.store.contact(for: pair.alice.phone)?.avatarFilename != nil
+        }
+        #expect(profileArrived)
+        let aliceFilename = try #require(pair.bob.store.contact(for: pair.alice.phone)?.avatarFilename)
+        #expect(pair.bob.store.contact(for: pair.alice.phone)?.isSaved == false)
+        #expect(try Data(contentsOf: pair.bob.store.avatarURL(aliceFilename)) == alicePhoto)
+
+        await pair.alice.service.sendText("hello", to: pair.bob.phone)
+        let replyArrived = await waitUntil(timeout: 10) {
+            pair.alice.store.contact(for: pair.bob.phone)?.avatarFilename != nil
+        }
+        #expect(replyArrived)
+        let bobFilename = try #require(pair.alice.store.contact(for: pair.bob.phone)?.avatarFilename)
+        #expect(try Data(contentsOf: pair.alice.store.avatarURL(bobFilename)) == bobPhoto)
+    }
+
+    @Test("existing contacts exchange profile photos when messaging")
+    func existingContactsProfilePhotos() async throws {
+        let alicePhoto = Data([7, 8, 9])
+        let bobPhoto = Data([10, 11, 12])
+        let pair = try await LANPair.make(alicePhone: "+351910000093",
+                                          bobPhone: "+351910000094",
+                                          alicePhoto: alicePhoto, bobPhoto: bobPhoto)
+        defer { pair.stop() }
+
+        guard try await pair.discover() else {
+            withKnownIssue(LANPair.skipComment) { Issue.record("Bonjour unavailable") }
+            return
+        }
+
+        pair.alice.store.addContact(Contact(phone: pair.bob.phone, name: pair.bob.phone))
+        pair.bob.store.addContact(Contact(phone: pair.alice.phone, name: pair.alice.phone))
+        await pair.alice.service.sendText("hello", to: pair.bob.phone)
+        let profilesArrived = await waitUntil(timeout: 10) {
+            pair.alice.store.contact(for: pair.bob.phone)?.avatarFilename != nil
+                && pair.bob.store.contact(for: pair.alice.phone)?.avatarFilename != nil
+        }
+        #expect(profilesArrived)
+        let aliceFilename = try #require(pair.bob.store.contact(for: pair.alice.phone)?.avatarFilename)
+        let bobFilename = try #require(pair.alice.store.contact(for: pair.bob.phone)?.avatarFilename)
+        #expect(try Data(contentsOf: pair.bob.store.avatarURL(aliceFilename)) == alicePhoto)
+        #expect(try Data(contentsOf: pair.alice.store.avatarURL(bobFilename)) == bobPhoto)
+    }
 
     @Test("peers discover and authenticate each other over Bonjour")
     func peersDiscoverEachOther() async throws {

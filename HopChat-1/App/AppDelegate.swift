@@ -79,6 +79,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     /// A tap opens the conversation. The key is `conversationID` (v1 used
     /// `phone`); group conversations look like `group:<uuid>`.
+    /// All notifications from that conversation are cleared.
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
@@ -87,6 +88,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             NotificationCenter.default.post(name: .openChat,
                                             object: nil,
                                             userInfo: ["conversationID": conversationID])
+            NotificationService.shared.clearNotifications(for: conversationID)
         }
         completionHandler()
     }

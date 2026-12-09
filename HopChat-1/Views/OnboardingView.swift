@@ -9,6 +9,12 @@
 //  encrypted store-and-forward relay. This screen says so plainly — App Review
 //  and users both deserve the accurate version.
 //
+//  The look is the website's: the page colour, ink for text and the one
+//  button, quiet grey for everything else, sentence-case titles, no violet.
+//  The first page shows the logo exactly as the splash leaves it, so the
+//  splash flows straight into onboarding. The button stays in the same place
+//  on every page; on the terms page it becomes "Agree and continue".
+//
 
 import SwiftUI
 import os
@@ -16,8 +22,13 @@ import os
 // MARK: - Slides
 
 private struct OnboardingSlide: Identifiable {
+    enum Art {
+        case logo
+        case symbol(String)
+    }
+
     let id: Int
-    let icon: String
+    let art: Art
     let title: String
     let body: String
 }
@@ -25,38 +36,38 @@ private struct OnboardingSlide: Identifiable {
 private let onboardingSlides: [OnboardingSlide] = [
     OnboardingSlide(
         id: 0,
-        icon: "hand.wave.fill",
+        art: .logo,
         title: String(localized: "Welcome to hoppin"),
         body: String(localized: "Private messaging for the people you actually know. Set-up takes one SMS and about a minute.")
     ),
     OnboardingSlide(
         id: 1,
-        icon: "checkmark.message.fill",
-        title: String(localized: "Verify Your Number Once"),
+        art: .symbol("checkmark.message"),
+        title: String(localized: "Verify your number once"),
         body: String(localized: "We text a 6-digit code to your phone number so people can find you and nobody can pretend to be you. Your number is sent to the hoppin server only for that check.")
     ),
     OnboardingSlide(
         id: 2,
-        icon: "lock.shield.fill",
-        title: String(localized: "Encrypted End to End"),
+        art: .symbol("lock"),
+        title: String(localized: "Encrypted end to end"),
         body: String(localized: "Every message is encrypted and signed on your device before it leaves. Only the people in the conversation hold the keys that open it.")
     ),
     OnboardingSlide(
         id: 3,
-        icon: "arrow.triangle.branch",
-        title: String(localized: "Two Ways to Arrive"),
+        art: .symbol("arrow.triangle.branch"),
+        title: String(localized: "Two ways to arrive"),
         body: String(localized: "On the same Wi-Fi, messages hop straight from device to device. Otherwise a relay holds them sealed until you pick them up, and the people running it cannot read them.")
     ),
     OnboardingSlide(
         id: 4,
-        icon: "number.square.fill",
-        title: String(localized: "Check Your Contacts"),
+        art: .symbol("qrcode"),
+        title: String(localized: "Check your contacts"),
         body: String(localized: "Each chat has a safety number you can compare in person or by QR code. If a contact's keys ever change, hoppin warns you before you send anything.")
     ),
     OnboardingSlide(
         id: 5,
-        icon: "iphone.and.arrow.forward",
-        title: String(localized: "Stays on Your Device"),
+        art: .symbol("iphone"),
+        title: String(localized: "Stays on your device"),
         body: String(localized: "Messages, photos and contacts live on your iPhone. Nothing readable is kept off it, and deleting your account wipes all of it.")
     ),
 ]
@@ -71,62 +82,89 @@ struct OnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var page = 0
+    @State private var agreed = false
 
     /// Index of the terms page, which always comes last.
     private var termsPage: Int { onboardingSlides.count }
+    private var onTerms: Bool { page == termsPage }
 
     var body: some View {
         VStack(spacing: 0) {
+            topBar
+
             TabView(selection: $page) {
                 ForEach(onboardingSlides) { slide in
                     OnboardingSlideView(slide: slide, reduceMotion: reduceMotion)
                         .tag(slide.id)
                 }
-                TermsPage(onAccept: finish)
+                TermsPage(agreed: $agreed)
                     .tag(termsPage)
             }
-            .tabViewStyle(.page(indexDisplayMode: .always))
-            .indexViewStyle(.page(backgroundDisplayMode: .interactive))
+            .tabViewStyle(.page(indexDisplayMode: .never))
 
-            if page < termsPage {
-                VStack(spacing: 12) {
-                    Button {
-                        advance()
-                    } label: {
-                        Text("Next")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 28)
-                            .padding(.vertical, 12)
-                    }
-                    .buttonStyle(.ink)
-                    .accessibilityIdentifier("onboarding.next")
-
-                    Button {
-                        withAnimation { page = termsPage }
-                    } label: {
-                        Text("Skip")
-                            .font(.subheadline)
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("onboarding.skip")
-                }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 16)
-                .frame(maxWidth: 700)
-            }
+            bottomBar
         }
-        .background(Palette.canvas)
+        .background(Palette.canvas.ignoresSafeArea())
         .frame(maxWidth: .infinity)
     }
 
-    private func advance() {
-        let next = min(page + 1, termsPage)
+    // MARK: Bars
+
+    /// Skip, out of the way at the top. Gone on the terms page, which can't
+    /// be skipped; its space stays so nothing below jumps.
+    private var topBar: some View {
+        HStack {
+            Spacer()
+            Button {
+                go(to: termsPage)
+            } label: {
+                Text("Skip")
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Palette.muted)
+            .opacity(onTerms ? 0 : 1)
+            .disabled(onTerms)
+            .accessibilityHidden(onTerms)
+            .accessibilityIdentifier("onboarding.skip")
+        }
+        .padding(.horizontal, 12)
+        .animation(.easeOut(duration: 0.2), value: onTerms)
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 24) {
+            PageDots(count: termsPage + 1, current: page)
+
+            Button {
+                if onTerms { finish() } else { go(to: page + 1) }
+            } label: {
+                Text(onTerms ? "Agree and continue" : "Next")
+                    .font(.headline)
+                    .contentTransition(.opacity)
+                    .frame(maxWidth: .infinity, minHeight: 28)
+                    .padding(.vertical, 12)
+            }
+            .buttonStyle(.ink)
+            .disabled(onTerms && !agreed)
+            .animation(.easeOut(duration: 0.2), value: onTerms)
+            .accessibilityIdentifier(onTerms ? "onboarding.agree" : "onboarding.next")
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 12)
+        .padding(.bottom, 16)
+        .frame(maxWidth: 700)
+    }
+
+    private func go(to target: Int) {
+        let next = min(max(target, 0), termsPage)
         if reduceMotion {
             page = next
         } else {
-            withAnimation(.easeInOut(duration: 0.25)) { page = next }
+            withAnimation(.easeInOut(duration: 0.3)) { page = next }
         }
     }
 
@@ -137,58 +175,119 @@ struct OnboardingView: View {
     }
 }
 
+// MARK: - Page dots
+
+/// Where you are: a dot per page, the current one stretched into a short
+/// ink capsule.
+private struct PageDots: View {
+    let count: Int
+    let current: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<count, id: \.self) { index in
+                Capsule()
+                    .fill(index == current ? Palette.ink : Palette.hairlineStrong)
+                    .frame(width: index == current ? 20 : 6, height: 6)
+            }
+        }
+        .animation(.snappy(duration: 0.3), value: current)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Page \(current + 1) of \(count)"))
+    }
+}
+
 // MARK: - Slide
 
 private struct OnboardingSlideView: View {
     let slide: OnboardingSlide
     let reduceMotion: Bool
 
-    @State private var appeared = false
+    /// Rises in once, when the page is first built. The pager builds the
+    /// next page just before you reach it, so it's in place by the time it
+    /// slides in; the first page's reveal is what you see after the splash.
+    @State private var shown = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 28) {
-                Spacer(minLength: 24)
+        GeometryReader { geo in
+            ScrollView {
+                VStack(spacing: 0) {
+                    // Art at the same height on every page, whatever the
+                    // length of the text below, so nothing jumps as you swipe.
+                    Color.clear.frame(height: max(24, geo.size.height * 0.16))
 
-                // One colour throughout, as on the website: the accent on a
-                // wash of itself.
-                ZStack {
-                    Circle()
-                        .fill(Palette.accentSoft)
-                        .frame(width: 148, height: 148)
-                    Image(systemName: slide.icon)
-                        .font(.system(size: 54, weight: .medium))
-                        .foregroundStyle(Palette.accent)
-                        .accessibilityHidden(true)
+                    // Every page's art takes the logo's height, so the titles
+                    // line up as you swipe.
+                    art
+                        .frame(height: HopSplashView.logoWidth * HopSplashData.logoAspect)
+                        .padding(.bottom, 40)
+
+                    VStack(spacing: 12) {
+                        Text(slide.title)
+                            .hopTitle(.title)
+                            .foregroundStyle(Palette.ink)
+
+                        Text(slide.body)
+                            .font(.body)
+                            .foregroundStyle(Palette.muted)
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 36)
+                    .accessibilityElement(children: .combine)
+                    .opacity(shown ? 1 : 0)
+                    .offset(y: shown || reduceMotion ? 0 : 12)
+
+                    Spacer(minLength: 24)
                 }
-                .scaleEffect(reduceMotion ? 1 : (appeared ? 1 : 0.7))
-                .opacity(appeared || reduceMotion ? 1 : 0)
-                .accessibilityHidden(true)
-
-                VStack(spacing: 14) {
-                    Text(slide.title)
-                        .hopTitle()
-                        .multilineTextAlignment(.center)
-
-                    Text(slide.body)
-                        .font(.body)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 28)
-                .accessibilityElement(children: .combine)
-
-                Spacer(minLength: 48)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
-            .frame(maxWidth: 700)
-            .frame(maxWidth: .infinity)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .onAppear {
-            guard !reduceMotion else { appeared = true; return }
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) { appeared = true }
+        .onAppear(perform: reveal)
+    }
+
+    @ViewBuilder
+    private var art: some View {
+        switch slide.art {
+        case .logo:
+            HopLogoView()
+                .scaleEffect(shown || reduceMotion ? 1 : 0.96)
+                .opacity(shown ? 1 : 0)
+        case .symbol(let name):
+            SymbolTile(systemName: name)
+                .scaleEffect(shown || reduceMotion ? 1 : 0.9)
+                .opacity(shown ? 1 : 0)
         }
-        .onDisappear { appeared = reduceMotion }
+    }
+
+    private func reveal() {
+        guard !shown else { return }
+        if reduceMotion {
+            withAnimation(.easeOut(duration: 0.2)) { shown = true }
+        } else {
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.85).delay(0.05)) { shown = true }
+        }
+    }
+}
+
+/// An outline symbol in ink on a small raised tile, like a card on the
+/// website: one colour, no wash.
+private struct SymbolTile: View {
+    let systemName: String
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        Image(systemName: systemName)
+            .font(.system(size: 32, weight: .regular))
+            .foregroundStyle(Palette.ink)
+            .frame(width: 84, height: 84)
+            .background(Palette.surface, in: shape)
+            .overlay(shape.strokeBorder(Palette.hairline, lineWidth: 1))
+            .shadow(color: Palette.shadow, radius: 18, y: 8)
+            .accessibilityHidden(true)
     }
 }
 
@@ -196,77 +295,80 @@ private struct OnboardingSlideView: View {
 
 private struct TermsPage: View {
 
-    let onAccept: () -> Void
-
-    @State private var agreed = false
+    @Binding var agreed: Bool
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Image(systemName: "doc.text.fill")
-                        .font(.largeTitle)
-                        .foregroundStyle(Color.accentColor)
-                        .accessibilityHidden(true)
+                    Text("Before you start")
+                        .hopTitle(.title)
+                        .foregroundStyle(Palette.ink)
 
-                    Text("Before You Start")
-                        .hopTitle(.title2)
+                    Text("hoppin has a zero-tolerance policy for abusive content and abusive users. Anything you send is your responsibility.")
+                        .font(.body)
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Text("hoppin has a zero-tolerance policy for abusive content and abusive users. Anything you send is your responsibility.")
-                    .font(.body)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                VStack(alignment: .leading, spacing: 14) {
-                    TermsPoint(icon: "flag.fill",
+                TermsCard(spacing: 14) {
+                    TermsPoint(icon: "flag",
                                text: Text("You can report a message or a contact from any chat. Reports are reviewed and accounts can be removed."))
-                    TermsPoint(icon: "hand.raised.fill",
+                    Divider().overlay(Palette.hairline)
+                    TermsPoint(icon: "hand.raised",
                                text: Text("You can block anyone. A blocked contact cannot reach you again."))
-                    TermsPoint(icon: "person.badge.shield.checkmark.fill",
+                    Divider().overlay(Palette.hairline)
+                    TermsPoint(icon: "exclamationmark.shield",
                                text: Text("Harassment, threats, and illegal or abusive content are not allowed and there is no appeal for the worst of them."))
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Link(destination: AppConfig.termsURL) {
-                        Label("Terms of Service (EULA)", systemImage: "arrow.up.right.square")
-                            .font(.body)
-                            .frame(minHeight: 44)
-                    }
-                    Link(destination: AppConfig.privacyURL) {
-                        Label("Privacy Policy", systemImage: "arrow.up.right.square")
-                            .font(.body)
-                            .frame(minHeight: 44)
-                    }
+                TermsCard(spacing: 0) {
+                    TermsLink(title: "Terms of Service (EULA)", url: AppConfig.termsURL)
+                    Divider().overlay(Palette.hairline)
+                    TermsLink(title: "Privacy Policy", url: AppConfig.privacyURL)
                 }
 
                 Toggle(isOn: $agreed) {
                     Text("I have read and agree to the Terms of Service and the Privacy Policy, and I accept the zero-tolerance policy for abusive content.")
                         .font(.subheadline)
+                        .foregroundStyle(Palette.ink)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .toggleStyle(.switch)
-                .padding(.vertical, 4)
+                .toggleStyle(CheckToggleStyle())
                 .accessibilityIdentifier("onboarding.termsToggle")
-
-                Button {
-                    onAccept()
-                } label: {
-                    Text("Agree and Continue")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 28)
-                        .padding(.vertical, 12)
-                }
-                .buttonStyle(.ink)
-                .disabled(!agreed)
-                .accessibilityIdentifier("onboarding.agree")
-
-                Spacer(minLength: 40)
             }
             .padding(.horizontal, 24)
-            .padding(.top, 24)
+            .padding(.bottom, 28)
             .frame(maxWidth: 700)
             .frame(maxWidth: .infinity)
         }
+        .scrollBounceBehavior(.basedOnSize)
+        // On small screens or large text the page scrolls; fade its bottom
+        // edge so the cut reads as "more below", not as a clipped line.
+        .mask {
+            LinearGradient(stops: [.init(color: .black, location: 0),
+                                   .init(color: .black, location: 0.93),
+                                   .init(color: .clear, location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+    }
+}
+
+/// The website's card: the surface colour, a hairline, soft corners.
+private struct TermsCard<Content: View>: View {
+    var spacing: CGFloat = 16
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        VStack(alignment: .leading, spacing: spacing) {
+            content
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, spacing == 0 ? 0 : 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.surface, in: shape)
+        .overlay(shape.strokeBorder(Palette.hairline, lineWidth: 1))
     }
 }
 
@@ -278,15 +380,62 @@ private struct TermsPoint: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: icon)
                 .font(.callout)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Palette.ink)
                 .frame(width: 22)
                 .accessibilityHidden(true)
             text
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct TermsLink: View {
+    let title: LocalizedStringKey
+    let url: URL
+
+    var body: some View {
+        Link(destination: url) {
+            HStack {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(Palette.ink)
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+    }
+}
+
+/// A round check instead of a switch: agreeing to something reads as ticking
+/// it, and it stays in the ink, not the system's green.
+private struct CheckToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(configuration.isOn ? Palette.ink : Palette.muted)
+                    .contentTransition(.symbolEffect(.replace))
+                    .accessibilityHidden(true)
+                configuration.label
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: configuration.isOn)
+        .accessibilityAddTraits(configuration.isOn ? [.isSelected] : [])
+        .accessibilityValue(Text(configuration.isOn ? "Selected" : "Not selected"))
     }
 }
 

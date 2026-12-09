@@ -38,12 +38,9 @@ final class ConversationStore: ObservableObject {
 
     // MARK: - Published state
 
-    /// Derived, never assigned: going back from one chat and straight into
-    /// another can run the new chat's onAppear before the old one's
-    /// onDisappear, so a plain flag ended up showing the bar over the composer.
+    /// Hidden only while multi-selecting chats. Pushed screens cover the bar
+    /// on their own, since it's attached to each tab's root screen.
     @Published private(set) var showTabBar: Bool = true
-    /// Open chat screens, each holding the bar hidden until it disappears.
-    private var tabBarHolds = 0
     /// Multi-select on the chat list swaps the bar for its action bar.
     private var isSelectingChats = false
     @Published private(set) var contacts: [Contact] = []
@@ -125,23 +122,13 @@ final class ConversationStore: ObservableObject {
 
     // MARK: - Tab bar
 
-    func holdTabBarHidden() {
-        tabBarHolds += 1
-        refreshTabBar()
-    }
-
-    func releaseTabBar() {
-        tabBarHolds = max(0, tabBarHolds - 1)
-        refreshTabBar()
-    }
-
     func setSelectingChats(_ selecting: Bool) {
         isSelectingChats = selecting
         refreshTabBar()
     }
 
     private func refreshTabBar() {
-        let show = tabBarHolds == 0 && !isSelectingChats
+        let show = !isSelectingChats
         if showTabBar != show { showTabBar = show }
     }
 
@@ -276,6 +263,7 @@ final class ConversationStore: ObservableObject {
 
     /// Awaits every pending write. Tests and app-background hooks use this.
     func flush() async {
+        flushSeen()
         let chain = writeChain
         _ = await chain?.value
         await writer.flush()
@@ -299,6 +287,16 @@ final class ConversationStore: ObservableObject {
         persistContacts()
     }
 
+    @discardableResult
+    func savePendingContact(phone: String, name: String?) -> Contact? {
+        guard let idx = contacts.firstIndex(where: { $0.phone == phone }),
+              !contacts[idx].isSaved else { return nil }
+        if let name, !name.isEmpty { contacts[idx].name = name }
+        contacts[idx].isPendingContact = false
+        persistContacts()
+        return contacts[idx]
+    }
+
     func setProfile(phone: String, profileName: String?, avatarJPEG: Data?) {
         guard let idx = contacts.firstIndex(where: { $0.phone == phone }) else { return }
         var changed = false
@@ -308,7 +306,9 @@ final class ConversationStore: ObservableObject {
         }
         if let jpeg = avatarJPEG {
             do {
+                let old = contacts[idx].avatarFilename
                 let filename = try media.saveAvatar(jpeg, phone: phone)
+                if old != filename { media.deleteAvatar(old) }
                 contacts[idx].avatarFilename = filename
                 changed = true
             } catch {
@@ -316,6 +316,27 @@ final class ConversationStore: ObservableObject {
             }
         }
         if changed { persistContacts() }
+    }
+    
+    /// nil removes the photo.
+    func setGroupAvatar(groupId: String, avatar: Data?) {
+        guard let idx = groups.firstIndex(where: { $0.id == groupId }) else { return }
+        let old = groups[idx].avatarFilename
+        
+        if let avatar {
+            do {
+                let filename = try media.saveAvatar(avatar, phone: "group-" + groupId)
+                if old != filename { media.deleteAvatar(old) }
+                groups[idx].avatarFilename = filename
+            } catch {
+                Log.store.error("Group avatar write failed: \(String(describing: error), privacy: .public)")
+                return
+            }
+        } else {
+            media.deleteAvatar(old)
+            groups[idx].avatarFilename = nil
+        }
+        persistGroups()
     }
 
     /// Removing a contact optionally removes the conversation *and its media* —
@@ -514,16 +535,21 @@ final class ConversationStore: ObservableObject {
               let msg = thread.first(where: { $0.id == messageID }),
               msg.fromPhone == phone else { return false }
         let filename = msg.imageFilename
+        let audioFilename = msg.audioFilename
         let changed = mutate(messageID: messageID, conversationID: conversationID) { m in
             guard !m.isDeleted else { return false }
             m.isDeleted = true
             m.body = ""
             m.translatedBody = nil
             m.imageFilename = nil
+            m.audioFilename = nil
             m.kind = .text
             return true
         }
-        if changed { media.deleteImage(filename) }
+        if changed {
+            media.deleteImage(filename)
+            media.deleteAudio(audioFilename)
+        }
         return true
     }
 
@@ -531,6 +557,7 @@ final class ConversationStore: ObservableObject {
         guard var thread = messages[conversationID],
               let idx = thread.firstIndex(where: { $0.id == messageID }) else { return }
         media.deleteImage(thread[idx].imageFilename)
+        media.deleteAudio(thread[idx].audioFilename)
         thread.remove(at: idx)
         messages[conversationID] = thread.isEmpty ? nil : thread
         refreshUnread(for: conversationID)
@@ -646,10 +673,18 @@ final class ConversationStore: ObservableObject {
 
     func deleteConversation(_ conversationID: String) {
         if let thread = messages[conversationID] {
-            for m in thread { media.deleteImage(m.imageFilename) }
+            for m in thread {
+                media.deleteImage(m.imageFilename)
+                media.deleteAudio(m.audioFilename)
+            }
         }
         messages.removeValue(forKey: conversationID)
         unreadCounts.removeValue(forKey: conversationID)
+        if let groupID = ConversationStore.groupID(from: conversationID),
+           let index = groups.firstIndex(where: { $0.id == groupID && !$0.isActive }) {
+            groups.remove(at: index)
+            persistGroups()
+        }
         recomputeTotalUnread()
         enqueue(.delete, to: threadURL(conversationID))
     }
@@ -673,6 +708,7 @@ final class ConversationStore: ObservableObject {
                 merged.isBlocked = merged.isBlocked || old.isBlocked
                 merged.translateLanguage = merged.translateLanguage ?? old.translateLanguage
                 merged.isArchived = merged.isArchived ?? old.isArchived
+                merged.isPendingContact = !merged.isSaved && !old.isSaved
                 merged.addedAt = min(merged.addedAt, old.addedAt)
                 contacts[newIdx] = merged
             } else {
@@ -714,6 +750,18 @@ final class ConversationStore: ObservableObject {
         media.imageURL(filename)
     }
 
+    func saveAudio(_ data: Data, id: String) throws -> String {
+        try media.saveAudio(data, id: id)
+    }
+
+    func audioURL(_ filename: String) -> URL {
+        media.audioURL(filename)
+    }
+
+    func deleteAudio(_ filename: String?) {
+        media.deleteAudio(filename)
+    }
+
     /// Avatars live in their own directory (filename = SHA-256 of the phone).
     func avatarURL(_ filename: String) -> URL {
         media.avatarURL(filename)
@@ -727,8 +775,42 @@ final class ConversationStore: ObservableObject {
 
     func recordSeenEnvelope(_ id: String) {
         guard seenEnvelopes[id] == nil else { return }
-        seenEnvelopes[id] = Int64(now().timeIntervalSince1970)
-        if !pruneSeen(persist: false) { persistSeen() }
+        let stamp = now()
+        seenEnvelopes[id] = Int64(stamp.timeIntervalSince1970)
+        // Filtering the whole set for every envelope was wasted work: prune
+        // at most hourly (or if the set has grown well past its cap).
+        if stamp >= nextSeenPrune || seenEnvelopes.count > Self.seenCap + 1_000 {
+            nextSeenPrune = stamp.addingTimeInterval(3600)
+            if pruneSeen(persist: false) { return }
+        }
+        scheduleSeenPersist()
+    }
+
+    private var nextSeenPrune = Date.distantPast
+
+    /// A fetch brings up to 50 envelopes at once; write the set once for the
+    /// batch instead of re-encoding all of it per envelope.
+    private var seenPersistTask: Task<Void, Never>?
+
+    private func scheduleSeenPersist() {
+        guard seenPersistTask == nil else { return }
+        seenNeedsPersist = true
+        seenPersistTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self else { return }
+            self.flushSeen()
+        }
+    }
+
+    private var seenNeedsPersist = false
+
+    /// Writes the seen set now if a batched write is waiting.
+    private func flushSeen() {
+        seenPersistTask?.cancel()
+        seenPersistTask = nil
+        guard seenNeedsPersist else { return }
+        seenNeedsPersist = false
+        persistSeen()
     }
 
     /// Drops entries older than 30 days and caps the set. Returns true if it persisted.
@@ -766,6 +848,9 @@ final class ConversationStore: ObservableObject {
         messages = [:]
         unreadCounts = [:]
         seenEnvelopes = [:]
+        seenPersistTask?.cancel()
+        seenPersistTask = nil
+        seenNeedsPersist = false
         totalUnreadCount = 0
 
         if let defaults = legacyDefaults {

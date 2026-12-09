@@ -1,9 +1,10 @@
 // make_store_shots.swift — App Store preview images from the raw screenshots.
 //
-//   swift scripts/make_store_shots.swift
+//   swift scripts/make_store_shots.swift [RAW_DIR]
 //
-// Reads docs/app-store/screenshots/<n>-*.png (1284 × 2778, iPhone 14 Plus simulator)
-// and writes a caption over the screenshot in a phone frame, on the website's
+// Reads the raw screenshots <n>-*.png (1320 × 2868, iPhone 18 Pro Max simulator,
+// light mode: the `store` set from scripts/capture_screenshots.sh) from RAW_DIR,
+// by default docs/app-store/screenshots, and writes a caption over the screenshot in a phone frame, on the website's
 // colours, once per App Store Connect slot:
 //   docs/app-store/screenshots/store/6.3-inch/  1206 × 2622  (required: "iPhone with
 //                                     Dynamic Island, medium display")
@@ -25,11 +26,12 @@ import UniformTypeIdentifiers
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 // The screenshots live in the docs repo, next to ios/ in the hoppin parent checkout.
-let source = root.deletingLastPathComponent().appendingPathComponent("docs/app-store/screenshots")
-let output = source.appendingPathComponent("store")
+let docsShots = root.deletingLastPathComponent().appendingPathComponent("docs/app-store/screenshots")
+let source = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1]) : docsShots
+let output = docsShots.appendingPathComponent("store")
 
 /// The raw screenshots' size, which fixes the screen's shape inside the frame.
-let screenshotSize = CGSize(width: 1284, height: 2778)
+let screenshotSize = CGSize(width: 1320, height: 2868)
 
 /// Everything is laid out at this width in points and scaled to each slot.
 let layoutWidth: CGFloat = 1284
@@ -91,7 +93,7 @@ struct Phone: View {
         let bezel = width * 0.026
         let screenWidth = width - bezel * 2
         let screenHeight = screenWidth * screenshotSize.height / screenshotSize.width
-        // An iPhone 14 Plus screen corner is 53.3 pt of a 428 pt width.
+        // Screen corners at an iPhone's usual ratio: 53.3 pt of a 428 pt width.
         let screenRadius = screenWidth * 53.3 / 428
 
         Image(nsImage: screen)
