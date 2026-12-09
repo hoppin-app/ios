@@ -1270,11 +1270,22 @@ final class KademliaService: ObservableObject {
         guard store.appendMessage(message) else { return .accepted }
 
         // Notification.
-        let title = store.contact(for: sender)?.name ?? sender
+        // Group chats are titled with the group's name and show the sender
+        // underneath, so they can't be mistaken for a private message.
+        let senderName = store.contact(for: sender)?.name ?? sender
         let preview = kind == .image ? String(localized: "Photo") : body
-        NotificationService.shared.postIncoming(conversationID: conversationID,
-                                                title: title,
-                                                body: preview)
+        if let groupID = ConversationStore.groupID(from: conversationID) {
+            let groupName = store.group(id: groupID)?.name ?? ""
+            NotificationService.shared.postIncoming(
+                conversationID: conversationID,
+                title: groupName.isEmpty ? String(localized: "Group") : groupName,
+                subtitle: senderName,
+                body: preview)
+        } else {
+            NotificationService.shared.postIncoming(conversationID: conversationID,
+                                                    title: senderName,
+                                                    body: preview)
+        }
         NotificationService.shared.setBadge(store.totalUnreadCount)
 
         // Delivery receipt, after the message is safely stored — but not
