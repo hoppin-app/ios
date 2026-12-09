@@ -43,7 +43,7 @@ struct DrawingCanvasSheet: View {
             }
             .padding(16)
             .appBackground()
-            .navigationTitle(Text("New drawing"))
+            .navigationTitle(initialDrawing == nil ? Text("New drawing") : Text("Edit drawing"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
