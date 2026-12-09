@@ -232,8 +232,10 @@ private struct DrawingThumbnail: View {
             }
             .overlay(alignment: .center){
                 Button(action: onEdit){
-                    
-                }
+                    Color.clear
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityLabel(Text("Edit drawing"))
             }
     }
 }
