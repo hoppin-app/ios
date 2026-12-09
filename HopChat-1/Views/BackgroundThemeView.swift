@@ -218,6 +218,13 @@ private struct DrawingThumbnail: View {
             .padding(10)
             .frame(width: 76, height: 76)
             .background(Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(alignment: .center){
+                Button(action: onEdit){
+                    Color.clear
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityLabel(Text("Edit drawing"))
+            }
             .overlay(alignment: .topTrailing) {
                 Button(action: onDelete) {
                     Image(systemName: "xmark.circle.fill")
@@ -229,13 +236,6 @@ private struct DrawingThumbnail: View {
                 .buttonStyle(.plain)
                 .offset(x: 14, y: -14)
                 .accessibilityLabel(Text("Delete drawing"))
-            }
-            .overlay(alignment: .center){
-                Button(action: onEdit){
-                    Color.clear
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .accessibilityLabel(Text("Edit drawing"))
             }
     }
 }
