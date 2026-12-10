@@ -68,7 +68,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let defaults = UserDefaults.standard
         let enabled = defaults.object(forKey: AppConfig.Keys.notificationsEnabled) == nil
             ? true : defaults.bool(forKey: AppConfig.Keys.notificationsEnabled)
-        guard enabled else {
+        // The relay's contentless push is redundant in the foreground: the app
+        // is already connected and posts its own notification with the real
+        // sender and text.
+        guard enabled, !NotificationService.isPushPlaceholder(notification) else {
             completionHandler([])
             return
         }

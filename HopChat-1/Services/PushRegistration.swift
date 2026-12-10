@@ -127,7 +127,11 @@ final class PushRegistration: ObservableObject {
     /// A push woke the app. The payload says nothing, so the only sensible
     /// response is to go and look in the mailbox.
     func handleRemoteNotification() async -> Bool {
-        await service.performBackgroundFetch()
+        let result = await service.performBackgroundFetch()
+        // Whatever arrived now has its own notification (or none, for a
+        // receipt); the "New message" placeholder is no longer needed.
+        NotificationService.shared.removePushPlaceholders()
+        return result
     }
 
     // MARK: - Withdrawing

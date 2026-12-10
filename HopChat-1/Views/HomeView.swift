@@ -90,6 +90,9 @@ struct ChatListView: View {
     @State private var selection: Set<String> = []
     @State private var showingArchived = false
     @State private var confirmBulkDelete = false
+    /// The profile picture opened by tapping a row's avatar.
+    @State private var avatarPhoto: AvatarPhoto?
+    @Namespace private var avatarZoom
 
     var body: some View {
         // Built once per redraw: it walks every thread, and the empty check,
@@ -144,6 +147,10 @@ struct ChatListView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Messages in these chats will be removed from this device. This can't be undone.")
+            }
+            .fullScreenCover(item: $avatarPhoto) { photo in
+                ZoomableImageViewer(url: photo.url, title: photo.title)
+                    .navigationTransition(.zoom(sourceID: photo.id, in: avatarZoom))
             }
             .searchable(text: $searchText, prompt: Text("Search chats"))
             .navigationDestination(for: String.self) { conversationID in
@@ -417,8 +424,15 @@ struct ChatListView: View {
     /// (A `List(selection:)` would swallow the taps that open chats.)
     @ViewBuilder
     private func row(for conversation: ConversationSummary) -> some View {
+        // Tapping the avatar shows the profile picture instead of opening the
+        // chat, when there is one and the list isn't selecting.
+        let onTapAvatar: (() -> Void)? = isSelecting ? nil : conversation.avatarURL.map { url in
+            { avatarPhoto = AvatarPhoto(id: conversation.id, url: url, title: conversation.title) }
+        }
         let content = ChatListRow(conversation: conversation,
-                                  presence: conversation.peerPhone.flatMap { kad.presenceMap[$0] })
+                                  presence: conversation.peerPhone.flatMap { kad.presenceMap[$0] },
+                                  onTapAvatar: onTapAvatar,
+                                  avatarZoom: avatarZoom)
         if isSelecting {
             let isSelected = selection.contains(conversation.id)
             Button {
@@ -446,6 +460,62 @@ struct ChatListView: View {
                     .opacity(0)
                 content
             }
+            // Long-press: peek at the chat without opening it (and without
+            // marking it read), with the row's actions underneath.
+            .contextMenu {
+                previewMenu(for: conversation)
+            } preview: {
+                ChatPreview(conversation: conversation, store: store)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func previewMenu(for conversation: ConversationSummary) -> some View {
+        Button {
+            path.append(conversation.id)
+        } label: {
+            Label("Open", systemImage: "bubble.left.and.bubble.right")
+        }
+
+        if conversation.unread > 0 {
+            Button {
+                kad.markRead(conversationID: conversation.id)
+            } label: {
+                Label("Mark as Read", systemImage: "envelope.open")
+            }
+        }
+
+        Button {
+            store.setArchived(!conversation.isArchived, for: [conversation.id])
+        } label: {
+            if conversation.isArchived {
+                Label("Unarchive", systemImage: "tray.and.arrow.up")
+            } else {
+                Label("Archive", systemImage: "archivebox")
+            }
+        }
+
+        if let groupID = conversation.groupID,
+           store.group(id: groupID)?.isActive == true {
+            Button(role: .destructive) {
+                groupToLeave = conversation
+            } label: {
+                Label("Leave Group", systemImage: "rectangle.portrait.and.arrow.right")
+            }
+        } else if let phone = conversation.peerPhone, !conversation.isBlocked {
+            Button(role: .destructive) {
+                kad.block(phone: phone)
+                Log.ui.info("Contact blocked from the chat preview")
+            } label: {
+                Label("Block", systemImage: "hand.raised")
+            }
+        }
+
+        Button(role: .destructive) {
+            conversationToDelete = conversation
+        } label: {
+            Label("Delete Chat", systemImage: "trash")
         }
     }
 
@@ -587,24 +657,26 @@ struct ChatListView: View {
 
 // MARK: - Row
 
+/// A profile picture shown full screen from the chat list.
+struct AvatarPhoto: Identifiable {
+    let id: String      // conversationID, also the zoom transition's source
+    let url: URL
+    let title: String
+}
+
 struct ChatListRow: View {
 
     let conversation: ConversationSummary
     let presence: PresenceStatus?
-    
+    /// Set when the avatar should open the profile picture rather than the chat.
+    var onTapAvatar: (() -> Void)? = nil
+    var avatarZoom: Namespace.ID? = nil
 
     private var hasUnread: Bool { conversation.unread > 0 }
 
     var body: some View {
         HStack(spacing: 14) {
-            ZStack(alignment: .bottomTrailing) {
-                AvatarView(name: conversation.title,
-                           imageURL: conversation.avatarURL,
-                           size: 52)
-                if let presence {
-                    PresenceDot(status: presence)
-                }
-            }
+            avatar
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -654,6 +726,37 @@ struct ChatListRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(accessibilityLabel))
         .accessibilityAddTraits(.isButton)
+        .accessibilityActions {
+            if let onTapAvatar {
+                Button("View Profile Picture", action: onTapAvatar)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        let picture = ZStack(alignment: .bottomTrailing) {
+            AvatarView(name: conversation.title,
+                       imageURL: conversation.avatarURL,
+                       size: 52)
+            if let presence {
+                PresenceDot(status: presence)
+            }
+        }
+        if let onTapAvatar {
+            // Borderless, so only the avatar takes this tap and the rest of
+            // the row still opens the chat.
+            Button(action: onTapAvatar) {
+                if let avatarZoom {
+                    picture.matchedTransitionSource(id: conversation.id, in: avatarZoom)
+                } else {
+                    picture
+                }
+            }
+            .buttonStyle(.borderless)
+        } else {
+            picture
+        }
     }
 
     private var accessibilityLabel: String {

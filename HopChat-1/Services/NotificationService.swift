@@ -50,7 +50,11 @@ final class NotificationService {
 
     // MARK: - Posting
 
-    func postIncoming(conversationID: String, title: String, body: String) {
+    /// - Parameters:
+    ///   - title: the chat's name — the contact for a 1:1 chat, the group's
+    ///     name for a group, so the two can't be confused.
+    ///   - subtitle: who wrote it, for group chats; nil for 1:1.
+    func postIncoming(conversationID: String, title: String, subtitle: String? = nil, body: String) {
         let defaults = UserDefaults.standard
         guard defaults.object(forKey: AppConfig.Keys.notificationsEnabled) == nil
                 || defaults.bool(forKey: AppConfig.Keys.notificationsEnabled) else { return }
@@ -67,6 +71,7 @@ final class NotificationService {
 
         let content = UNMutableNotificationContent()
         content.title = showPreview ? title : "hoppin"
+        if showPreview, let subtitle, !subtitle.isEmpty { content.subtitle = subtitle }
         content.body = showPreview ? body : String(localized: "New message")
         if withSound { content.sound = .default }
         content.threadIdentifier = conversationID
@@ -79,6 +84,32 @@ final class NotificationService {
             if let error {
                 Log.app.error("Failed to post notification: \(error.localizedDescription, privacy: .public)")
             }
+        }
+        // The real notification replaces the relay's contentless push banner.
+        removePushPlaceholders()
+    }
+
+    // MARK: - Push placeholders
+
+    /// Whether a notification is the relay's contentless APNs push
+    /// ("hoppin — New message") rather than one this app posted. Ours always
+    /// carry a `conversationID`.
+    nonisolated static func isPushPlaceholder(_ notification: UNNotification) -> Bool {
+        let info = notification.request.content.userInfo
+        return info["conversationID"] == nil && info["aps"] != nil
+    }
+
+    /// Removes delivered push placeholders. Called once the mailbox has been
+    /// drained and the real notifications posted, so the user isn't left with
+    /// a duplicate "New message" entry for every message.
+    func removePushPlaceholders() {
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let ids = await center.deliveredNotifications()
+                .filter(Self.isPushPlaceholder)
+                .map(\.request.identifier)
+            guard !ids.isEmpty else { return }
+            center.removeDeliveredNotifications(withIdentifiers: ids)
         }
     }
 
