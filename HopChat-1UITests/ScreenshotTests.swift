@@ -113,7 +113,13 @@ final class ScreenshotTests: XCTestCase {
     private func signIn(phone: String, code: String) throws {
         let phoneField = app.textFields["verification.phoneField"]
         guard phoneField.waitForExistence(timeout: 30) else { return }   // already signed in
-        phoneField.tap()
+        // The first tap can land while the splash still covers the field (seen in
+        // dark mode): tap again until the field actually has the keyboard.
+        for _ in 0..<5 {
+            phoneField.tap()
+            if app.keyboards.firstMatch.waitForExistence(timeout: 2) { break }
+            settle(1)
+        }
         phoneField.typeText(phone)
         tap(app.buttons["verification.submit"])
         let codeField = app.textFields["Six digit verification code"]
@@ -183,7 +189,9 @@ final class ScreenshotTests: XCTestCase {
 
     private func back() {
         let back = app.navigationBars.buttons.element(boundBy: 0)
-        if back.exists { back.tap() } else { app.buttons["Back to chats"].tap() }
+        if back.exists { back.tap() }
+        else if app.buttons["Back to chats"].exists { app.buttons["Back to chats"].tap() }
+        else { app.buttons["Back"].firstMatch.tap() }   // the redesigned chat header
         settle()
     }
 
