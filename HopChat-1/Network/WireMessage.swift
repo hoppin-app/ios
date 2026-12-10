@@ -126,7 +126,9 @@ nonisolated struct WireMessage: Codable {
     // MARK: - Codable
 
     func encodedJSON() throws -> Data {
-        try JSONEncoder().encode(self)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        return try encoder.encode(self)
     }
 
     static func decode(_ data: Data) -> WireMessage? {

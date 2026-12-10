@@ -12,6 +12,7 @@
 //
 
 import SwiftUI
+import ImageIO
 import UIKit
 
 // MARK: - Avatar
@@ -106,6 +107,14 @@ struct CachedFileImage: View {
 
     @State private var image: UIImage?
 
+    init(url: URL, maxPixel: CGFloat = 256) {
+        self.url = url
+        self.maxPixel = maxPixel
+        // Already decoded: show it on the first frame instead of an empty
+        // one, so rows scrolling back into view don't flash.
+        _image = State(initialValue: LocalImageCache.shared.cached(at: url, maxPixel: maxPixel))
+    }
+
     var body: some View {
         Group {
             if let image {
@@ -116,7 +125,9 @@ struct CachedFileImage: View {
                 Color.clear
             }
         }
-        .task(id: url.path) {
+        // The size is part of the id: a photo moving to the front of a stack
+        // asks for a sharper copy, and keeps the softer one until it lands.
+        .task(id: "\(url.path)#\(Int(maxPixel))") {
             image = await LocalImageCache.shared.image(at: url, maxPixel: maxPixel)
         }
     }
@@ -127,6 +138,10 @@ nonisolated final class LocalImageCache: @unchecked Sendable {
     static let shared = LocalImageCache()
 
     private let cache = NSCache<NSString, UIImage>()
+    /// Decodes in progress, so a photo asked for by its bubble, its stack
+    /// card and the viewer at once is decoded once.
+    private var inFlight: [NSString: Task<UIImage?, Never>] = [:]
+    private let lock = NSLock()
 
     private init() {
         cache.countLimit = 120
@@ -150,24 +165,67 @@ nonisolated final class LocalImageCache: @unchecked Sendable {
         "\(url.path)#\(Int(maxPixel))" as NSString
     }
 
+    /// The image if it is already decoded at this size; never touches disk.
+    func cached(at url: URL, maxPixel: CGFloat) -> UIImage? {
+        cache.object(forKey: key(url, maxPixel))
+    }
+
     func image(at url: URL, maxPixel: CGFloat) async -> UIImage? {
         let cacheKey = key(url, maxPixel)
         if let hit = cache.object(forKey: cacheKey) { return hit }
 
-        let loaded = await Task.detached(priority: .utility) { () -> UIImage? in
-            guard let data = try? Data(contentsOf: url),
-                  let raw = UIImage(data: data) else { return nil }
-            return LocalImageCache.downscale(raw, maxPixel: maxPixel)
-        }.value
-
-        if let loaded { cache.setObject(loaded, forKey: cacheKey, cost: Self.cost(of: loaded)) }
+        let task: Task<UIImage?, Never> = lock.withLock {
+            if let running = inFlight[cacheKey] { return running }
+            let task = Task.detached(priority: .utility) { [cache] () -> UIImage? in
+                let loaded = LocalImageCache.downsample(at: url, maxPixel: maxPixel)
+                if let loaded { cache.setObject(loaded, forKey: cacheKey, cost: Self.cost(of: loaded)) }
+                return loaded
+            }
+            inFlight[cacheKey] = task
+            return task
+        }
+        let loaded = await task.value
+        lock.withLock { _ = inFlight.removeValue(forKey: cacheKey) }
         return loaded
+    }
+
+    /// Starts decoding so the image is ready when it is shown.
+    func prefetch(_ url: URL, maxPixel: CGFloat) {
+        guard cached(at: url, maxPixel: maxPixel) == nil else { return }
+        Task { _ = await image(at: url, maxPixel: maxPixel) }
     }
 
     func purge() {
         cache.removeAllObjects()
     }
 
+    /// Decodes straight to `maxPixel` on the long edge, upright. ImageIO
+    /// never builds the full-size bitmap: a 12 MP photo would be ~48 MB
+    /// decoded before being shrunk.
+    nonisolated static func downsample(at url: URL, maxPixel: CGFloat) -> UIImage? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, options) else { return nil }
+        return downsample(source, maxPixel: maxPixel)
+    }
+
+    nonisolated static func downsample(_ data: Data, maxPixel: CGFloat) -> UIImage? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, options) else { return nil }
+        return downsample(source, maxPixel: maxPixel)
+    }
+
+    private nonisolated static func downsample(_ source: CGImageSource, maxPixel: CGFloat) -> UIImage? {
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(Int(maxPixel), 1),
+        ] as CFDictionary
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    /// Shrinks an image already in memory (the camera hands one over).
     nonisolated static func downscale(_ image: UIImage, maxPixel: CGFloat) -> UIImage {
         let longest = max(image.size.width, image.size.height)
         guard longest > maxPixel, longest > 0 else { return image }

@@ -22,11 +22,14 @@ import UIKit
 private enum ChatRowItem: Identifiable {
     case day(Date)
     case message(StoredMessage)
+    /// Photos sent together, shown as one card stack.
+    case album([StoredMessage])
 
     var id: String {
         switch self {
-        case .day(let date):    return "day-\(Int(date.timeIntervalSince1970))"
-        case .message(let msg): return msg.id
+        case .day(let date):     return "day-\(Int(date.timeIntervalSince1970))"
+        case .message(let msg):  return msg.id
+        case .album(let photos): return photos[0].id
         }
     }
 }
@@ -50,12 +53,15 @@ struct TextRoomView: View {
     @StateObject private var kad = KademliaService.shared
     @ObservedObject private var trust = TrustStore.shared
 
-    @State private var fullScreenImage: URL?
+    @State private var fullScreenPhotos: PhotoViewerItem?
     @State private var showGroupDetail = false
     @State private var showContactDetail = false
+    /// A group member whose card is open, from tapping their photo.
+    @State private var memberCard: Contact?
     @State private var showSaveContact = false
     @State private var contactName = ""
     @State private var saveContactError: String?
+    @State private var voiceSendError: String?
     @State private var savingContact = false
     /// Lets the header avatar fly into the contact panel.
     @Namespace private var contactAvatar
@@ -70,7 +76,24 @@ struct TextRoomView: View {
     /// whole chat.
     @State private var swipe = MessageSwipe()
     @State private var scrollTarget: String?
+    /// Which card is in front of each photo stack, by the stack's row id.
+    @State private var albumFront: [String: Int] = [:]
     @State private var fluid = FluidScrollModel()
+    /// What the jump-to-latest button needs to know. Only the button reads
+    /// it, so scrolling past the threshold redraws the button, not the chat.
+    @State private var jump = JumpButtonState()
+    /// The whole thread fits on screen. Short threads stay pinned to the
+    /// top; only a thread that overflows is kept scrolled to its newest end.
+    @State private var threadFits = false
+    /// Read only inside scroll callbacks and never drawn, so they live
+    /// outside SwiftUI state: flipping them must not redraw the chat.
+    @State private var scrollFlags = ScrollFlags()
+    /// The thread's rows, worked out once per change to its messages.
+    @State private var layoutCache = ThreadLayoutCache()
+    /// Every jump to the newest (or oldest) message. Scrolling to an edge
+    /// works even when the lazy list has only estimated the rows in between,
+    /// where scrolling to the bottom marker by id did nothing.
+    @State private var scrollPosition = ScrollPosition()
     /// Translated messages the user flipped back to the original text.
     @State private var showingOriginal: Set<String> = []
 
@@ -82,6 +105,9 @@ struct TextRoomView: View {
     private static let replyMaxOffset: CGFloat = 80
     private static let timeRevealWidth: CGFloat = 72
     private static let bottomID = "thread-bottom"
+    private static let topID = "thread-top"
+    /// How far up (in points) before the jump-to-latest button appears.
+    private static let jumpButtonThreshold: CGFloat = 400
 
     // MARK: Derived state
 
@@ -91,6 +117,14 @@ struct TextRoomView: View {
     }
     private var contact: Contact? {
         isGroup ? nil : store.contact(for: conversationID)
+    }
+
+    /// The person behind a 1:1 chat for the header card. Someone you never
+    /// saved may have no record, so they get an unsaved stand-in and the card
+    /// offers "Add as Contact".
+    private var cardContact: Contact? {
+        guard !isGroup else { return nil }
+        return contact ?? Contact(phone: conversationID, name: conversationID, isPendingContact: true)
     }
 
     private var messages: [StoredMessage] {
@@ -132,19 +166,94 @@ struct TextRoomView: View {
         return kad.presenceMap[conversationID]?.label
     }
 
-    private var rows: [ChatRowItem] {
+    /// Incoming group messages that open a run: the first from a sender
+    /// after someone else spoke or a new day began. Only these carry the
+    /// sender's name and photo; the rest of the run sits under them.
+    private static func runStarts(in messages: [StoredMessage], isGroup: Bool) -> Set<String> {
+        guard isGroup else { return [] }
+        var out: Set<String> = []
+        var previous: StoredMessage?
+        let calendar = Calendar.current
+        for message in messages {
+            let sameRun = previous.map {
+                $0.fromPhone == message.fromPhone
+                    && $0.isFromMe == message.isFromMe
+                    && calendar.isDate($0.timestamp, inSameDayAs: message.timestamp)
+            } ?? false
+            if !message.isFromMe && !sameRun { out.insert(message.id) }
+            previous = message
+        }
+        return out
+    }
+
+    private static func rows(for messages: [StoredMessage]) -> [ChatRowItem] {
         var out: [ChatRowItem] = []
         var lastDay: Date?
         let calendar = Calendar.current
+        var photos: [StoredMessage] = []
+        func flushPhotos() {
+            if photos.count > 1 {
+                out.append(.album(photos))
+            } else if let photo = photos.first {
+                out.append(.message(photo))
+            }
+            photos = []
+        }
         for message in messages {
             let day = calendar.startOfDay(for: message.timestamp)
             if lastDay != day {
+                flushPhotos()
                 out.append(.day(day))
                 lastDay = day
             }
-            out.append(.message(message))
+            if canStack(message) {
+                if let last = photos.last,
+                   !belongTogether(last, message) || photos.count >= albumMaxPhotos {
+                    flushPhotos()
+                }
+                photos.append(message)
+            } else {
+                flushPhotos()
+                out.append(.message(message))
+            }
         }
+        flushPhotos()
         return out
+    }
+
+    /// Longest gap between photos that still counts as one batch: a batch
+    /// goes out one photo after another, seconds apart.
+    private static let albumGap: TimeInterval = 10
+    private static let albumMaxPhotos = 10
+
+    /// A plain photo, with no reply quote, can join a stack.
+    private static func canStack(_ message: StoredMessage) -> Bool {
+        message.kind == .image && !message.isDeleted
+            && message.imageFilename != nil && message.replyToID == nil
+    }
+
+    private static func belongTogether(_ a: StoredMessage, _ b: StoredMessage) -> Bool {
+        a.isFromMe == b.isFromMe && a.fromPhone == b.fromPhone
+            && b.timestamp.timeIntervalSince(a.timestamp) <= albumGap
+    }
+
+    /// Rows, group runs, sender changes and which stack each photo sits in,
+    /// from one pass each over the thread. Cached: every redraw used to redo
+    /// them all, and the sender changes once per row.
+    private var layout: ThreadLayout {
+        let messages = messages
+        let isGroup = isGroup
+        return layoutCache.layout(for: messages, isGroup: isGroup) {
+            let rows = Self.rows(for: messages)
+            var albumIDs: [String: String] = [:]
+            for case .album(let photos) in rows {
+                for photo in photos { albumIDs[photo.id] = photos[0].id }
+            }
+            return ThreadLayout(rows: rows,
+                                runStarts: Self.runStarts(in: messages, isGroup: isGroup),
+                                senderChanges: Self.senderChanges(in: messages),
+                                albumIDs: albumIDs)
+        }
     }
 
     /// Reachable directly on the local network right now.
@@ -161,39 +270,41 @@ struct TextRoomView: View {
     // MARK: Body
 
     var body: some View {
-        VStack(spacing: 0) {
-            messageList
-            banners
-            ChatComposer(isSendBlocked: isSendBlocked,
-                         blockedReason: blockedReason,
-                         placeholder: String(localized: "Message"),
-                         replyContext: replyingToID.map { replyPreview(for: $0) },
-                         onCancelReply: { withAnimation(.snappy) { replyingToID = nil } },
-                         conversationLanguage: translateLanguage,
-                         onSend: send,
-                         onImage: sendImage,
-                         onTyping: notifyTyping)
-        }
+        messageList
+        // The composer floats over the thread, Messages style: the messages
+        // scroll on under the glass.
+        .modifier(BottomBar {
+            VStack(spacing: 8) {
+                banners
+                ChatComposer(isSendBlocked: isSendBlocked,
+                             blockedReason: blockedReason,
+                             placeholder: String(localized: "Message"),
+                             replyContext: replyingToID.map { replyPreview(for: $0) },
+                             onCancelReply: { withAnimation(.snappy) { replyingToID = nil } },
+                             conversationLanguage: translateLanguage,
+                             onSend: send,
+                             onImage: sendImage,
+                             onAudio: sendAudio,
+                             onTyping: notifyTyping)
+            }
+        })
         .appBackground()
         .navigationBarTitleDisplayMode(.inline)
-        // The bar's own material paints a flat band with a hard bottom edge
-        // across the background gradient. `topEdgeBlur` does the job instead,
-        // and fades out rather than stopping.
-        //.toolbarBackground(.hidden, for: .navigationBar)
-        //.toolbar {
-        //    ToolbarItem(placement: .principal) { header }
-        //    ToolbarItem(placement: .topBarTrailing) { translateMenu }
-        //}
         .toolbar(.hidden, for:.navigationBar)
-        // Tapping the header opens the contact panel over the chat; the
-        // header avatar flies into it (see ContactDetailSheet.swift).
-        .contactDetailBloom(contact: contact,
+        .contactDetailBloom(contact: cardContact,
                             isPresented: $showContactDetail,
                             namespace: contactAvatar)
-        .fullScreenCover(item: $fullScreenImage) { url in
-            FullScreenImageViewer(url: url)
-                .navigationTransition(.zoom(sourceID: url, in: photoZoom))
+        .fullScreenCover(item: $fullScreenPhotos) { item in
+            FullScreenImageViewer(urls: item.urls,
+                                  startIndex: item.startIndex,
+                                  onPageChange: { index in
+                                      // The stack follows, so closing zooms
+                                      // back into the photo being viewed.
+                                      if let albumID = item.albumID { albumFront[albumID] = index }
+                                  })
+                .navigationTransition(.zoom(sourceID: item.sourceID, in: photoZoom))
         }
+        .sheet(item: $memberCard) { ContactDetailSheet(contact: $0) }
         .groupDetailBloom(groupID: group?.id,
                           isPresented: $showGroupDetail,
                           namespace: contactAvatar)
@@ -226,6 +337,13 @@ struct TextRoomView: View {
             Button("Done") { saveContactError = nil }
         } message: {
             Text(saveContactError ?? "")
+        }
+        .alert("Couldn't send voice message",
+               isPresented: Binding(get: { voiceSendError != nil },
+                                    set: { if !$0 { voiceSendError = nil } })) {
+            Button("Done") { voiceSendError = nil }
+        } message: {
+            Text(voiceSendError ?? "")
         }
         .onAppear {
             NotificationService.shared.activeConversationID = conversationID
@@ -287,18 +405,33 @@ struct TextRoomView: View {
             ZStack(alignment: .top) {
                 ScrollView {
                     LazyVStack(spacing: 2) {
+                        Color.clear
+                            .frame(height: 0)
+                            .id(Self.topID)
+
                         if messages.isEmpty {
                             emptyThread
                         }
 
-                        ForEach(rows) { row in
+                        let layout = layout
+                        ForEach(layout.rows) { row in
                             switch row {
                             case .day(let date):
                                 DaySeparator(date: date)
                             case .message(let message):
-                                swipeableRow(for: message)
+                                swipeableRow(for: message,
+                                             startsRun: layout.runStarts.contains(message.id))
+                                .sendHop(isNew: isFreshSend(message))
+                                .padding(.top, layout.senderChanges.contains(message.id) ? 10 : 0)
                                     .fluidScrollRow(fluid)
                                     .id(message.id)
+                            case .album(let photos):
+                                albumRow(for: photos,
+                                         startsRun: layout.runStarts.contains(photos[0].id))
+                                .sendHop(isNew: photos.contains(where: isFreshSend))
+                                .padding(.top, layout.senderChanges.contains(photos[0].id) ? 10 : 0)
+                                    .fluidScrollRow(fluid)
+                                    .id(row.id)
                             }
                         }
 
@@ -311,34 +444,109 @@ struct TextRoomView: View {
                         Color.clear
                             .frame(height: 1)
                             .id(Self.bottomID)
+                            .onScrollVisibilityChange(threshold: 0.01) { visible in
+                                withAnimation(.snappy) { jump.isEndVisible = visible }
+                            }
                     }
                     .padding(.vertical, 12)
                     .frame(maxWidth: 700)
                     .frame(maxWidth: .infinity)
                 }
+                .scrollPosition($scrollPosition)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
+                // Keeping the bottom in place on a size change (keyboard,
+                // banner, sheet) is right for a long thread, but it pushed a
+                // short one down and left a gap above it.
+                .defaultScrollAnchor(threadFits ? .top : .bottom, for: .sizeChanges)
                 .fluidScrollSource(fluid, enabled: !reduceMotion)
                 .scrollDismissesKeyboard(.interactively)
+                .onScrollGeometryChange(for: Bool.self) { geo in
+                    // visibleRect is the scroll view's bounds in content
+                    // space; containerSize is not, once a safe-area bar
+                    // floats over the thread (iOS 26 leaves the bar out).
+                    let distanceFromBottom = geo.contentSize.height + geo.contentInsets.bottom
+                        - geo.visibleRect.maxY
+                    return distanceFromBottom > Self.jumpButtonThreshold
+                } action: { _, away in
+                    withAnimation(.snappy) { jump.isAwayFromBottom = away }
+                }
+                .onScrollGeometryChange(for: ThreadFit.self) { geo in
+                    let visible = geo.visibleRect.height - geo.contentInsets.top - geo.contentInsets.bottom
+                    let distanceFromBottom = geo.contentSize.height + geo.contentInsets.bottom
+                        - geo.visibleRect.maxY
+                    return ThreadFit(fits: geo.contentSize.height <= visible + 1,
+                                     offTop: abs(geo.contentOffset.y + geo.contentInsets.top) > 1,
+                                     bottomInset: geo.contentInsets.bottom.rounded(),
+                                     nearBottom: distanceFromBottom < 40)
+                } action: { old, new in
+                    if threadFits != new.fits { threadFits = new.fits }
+                    if new.nearBottom {
+                        scrollFlags.followsBottom = true
+                    } else if !scrollFlags.isIdle {
+                        // The reader scrolled away from the newest message.
+                        scrollFlags.followsBottom = false
+                    }
+                    if old.bottomInset != new.bottomInset, !new.fits,
+                       scrollFlags.followsBottom || old.fits, scrollFlags.isIdle {
+                        // The floating composer changes the insets, not the
+                        // size (keyboard, reply bar, banner), so the size
+                        // anchor doesn't fire: keep the newest message in view.
+                        // Never mid-scroll, or it yanks the thread away from
+                        // the reader's finger.
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            scrollPosition.scrollTo(edge: .bottom)
+                        }
+                    } else if new.fits, new.offTop, scrollFlags.isIdle {
+                        // A short thread got pushed off the top: put it back.
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            scrollPosition.scrollTo(edge: .top)
+                        }
+                    } else if old.fits, !new.fits {
+                        // Just grew past the screen (a new message): show the end.
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            scrollPosition.scrollTo(edge: .bottom)
+                        }
+                    }
+                }
+                .onScrollPhaseChange { _, phase in
+                    // Our own animated scrolls count as idle: only the
+                    // reader's finger (or its fling) must not be fought.
+                    scrollFlags.isIdle = !(phase == .tracking || phase == .interacting
+                                           || phase == .decelerating)
+                    if phase == .interacting { scrollFlags.hasScrolled = true }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    JumpToLatestButton(state: jump) {
+                        withAnimation(.easeOut(duration: 0.3)) {
+                            scrollPosition.scrollTo(edge: .bottom)
+                        }
+                    }
+                }
                 .task(id: conversationID) {
                     await Task.yield()
-                    proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                    scrollToBottom()
                     try? await Task.sleep(for: .milliseconds(150))
-                    proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                    // On a cold first load this can run late, after the
+                    // reader has started scrolling: leave them where they are.
+                    guard !scrollFlags.hasScrolled else { return }
+                    scrollToBottom()
                 }
                 .onChange(of: messages.last?.id) { _, id in
-                    guard id != nil else { return }
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        proxy.scrollTo(Self.bottomID, anchor: .bottom)
-                    }
+                    // At the bottom already, the .sizeChanges anchor keeps the
+                    // newest message in view. Scrolling again on top of it
+                    // overshot and slid back on every send.
+                    guard id != nil, !scrollFlags.followsBottom else { return }
+                    withAnimation(.easeOut(duration: 0.2)) { scrollToBottom() }
                 }
                 .onChange(of: scrollTarget) { _, id in
                     guard let id else { return }
-                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                    // A photo inside a stack scrolls to the stack.
+                    let rowID = layout.albumIDs[id] ?? id
+                    withAnimation { proxy.scrollTo(rowID, anchor: .center) }
                     scrollTarget = nil
                 }
                 .onChange(of: isTyping) { _, typing in
-                    if typing { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    if typing { scrollToBottom() }
                 }
                 .modifier(TopBar {
                     ChatHeader(title: title,
@@ -348,7 +556,7 @@ struct TextRoomView: View {
                                onTapTitle: {
                                    if isGroup {
                                        withAnimation(.contactBloom) { showGroupDetail = true }
-                                   } else if contact != nil {
+                                   } else if cardContact != nil {
                                        withAnimation(.contactBloom) { showContactDetail = true }
                                    }
                                },
@@ -359,22 +567,68 @@ struct TextRoomView: View {
         }
     }
     
+    /// Scrolls to the newest message, but only when the thread is longer than
+    /// the screen: on a short thread it would push the messages down.
+    /// A message I sent a moment ago, while following the newest message:
+    /// its row hops in (SendHop.swift). Messages are dated with
+    /// ServerClock.now() when made, so this uses the same clock. Older
+    /// messages, incoming ones, and rows rebuilt later never hop.
+    private func isFreshSend(_ message: StoredMessage) -> Bool {
+        message.isFromMe
+            && scrollFlags.followsBottom
+            && ServerClock.now().timeIntervalSince(message.timestamp) < 1.5
+    }
 
-    private func bubble(for message: StoredMessage) -> some View {
-        ChatMessageBubble(
+    private func scrollToBottom() {
+        guard !threadFits else { return }
+        scrollPosition.scrollTo(edge: .bottom)
+    }
+
+    private static func senderChanges(in messages: [StoredMessage]) -> Set<String> {
+        var out: Set<String> = []
+        var previous: StoredMessage?
+        for message in messages {
+            if let previous, previous.isFromMe != message.isFromMe
+                || previous.fromPhone != message.fromPhone {
+                out.insert(message.id)
+            }
+            previous = message
+        }
+        return out
+    }
+
+    private func bubble(for message: StoredMessage, startsRun: Bool,
+                        album: PhotoAlbum? = nil, showsFooter: Bool? = nil) -> some View {
+        let showsSender = isGroup && !message.isFromMe
+        let name = showsSender ? ConversationNaming.name(for: message.fromPhone, store: store) : nil
+        return ChatMessageBubble(
             message: message,
-            senderName: (isGroup && !message.isFromMe)
-                ? ConversationNaming.name(for: message.fromPhone, store: store)
-                : nil,
+            senderName: startsRun ? name : nil,
+            senderAccessibilityName: name,
+            leadingAvatar: !showsSender ? nil
+                : startsRun ? .photo(name: name ?? "",
+                                     url: ConversationNaming.avatarURL(forPhone: message.fromPhone, store: store))
+                : .gap,
             imageURL: message.imageFilename.map { store.imageURL($0) },
+            audioURL: message.audioFilename.map { store.audioURL($0) },
             replyPreview: message.replyToID.map { replyPreview(for: $0) },
-            showsFooter: message.id == messages.last?.id,
+            showsFooter: showsFooter ?? (message.id == messages.last?.id),
             showsOriginal: showingOriginal.contains(message.id),
             isOffline: kad.connectionState != .online,
-            onTapImage: { fullScreenImage = $0 },
+            onTapImage: { url in
+                if let album, let index = album.urls.firstIndex(of: url) {
+                    fullScreenPhotos = PhotoViewerItem(urls: album.urls, startIndex: index,
+                                                       sourceID: album.zoomID, albumID: album.zoomID)
+                } else {
+                    fullScreenPhotos = PhotoViewerItem(urls: [url], startIndex: 0,
+                                                       sourceID: url, albumID: nil)
+                }
+            },
             imageTransition: photoZoom,
             onRetry: { retry(message) },
-            onTapReply: { scrollTarget = $0 }
+            onTapReply: { scrollTarget = $0 },
+            onTapAvatar: { openMemberCard(message.fromPhone) },
+            album: album
         )
         .contextMenu { menu(for: message) }
     }
@@ -382,12 +636,12 @@ struct TextRoomView: View {
     /// A bubble plus both swipe behaviours. The reply arrow sits behind the
     /// bubble and fades in as it's dragged right; the time label waits just
     /// past the trailing edge and slides in as the whole row moves left.
-    private func swipeableRow(for message: StoredMessage) -> some View {
+    private func swipeableRow(for message: StoredMessage, startsRun: Bool) -> some View {
         SwipeableRow(messageID: message.id,
                      swipe: swipe,
                      replyThreshold: Self.replyThreshold,
                      timeRevealWidth: Self.timeRevealWidth) {
-            bubble(for: message)
+            bubble(for: message, startsRun: startsRun)
         } time: {
             revealedTime(for: message)
         }
@@ -397,6 +651,25 @@ struct TextRoomView: View {
             onEnd: { dragEnded($0, on: message) }
         ))
         .accessibilityAction(named: Text("Reply")) { startReply(to: message) }
+    }
+
+    /// A stack of photos sent together. The stack takes horizontal swipes
+    /// itself, so the row has no swipe-to-reply; Reply and the rest act on
+    /// the card in front, from the context menu.
+    private func albumRow(for photos: [StoredMessage], startsRun: Bool) -> some View {
+        let id = photos[0].id
+        let frontBinding = Binding<Int>(
+            get: { min(albumFront[id] ?? 0, photos.count - 1) },
+            set: { albumFront[id] = $0 }
+        )
+        let front = photos[frontBinding.wrappedValue]
+        let album = PhotoAlbum(urls: photos.compactMap { $0.imageFilename.map { store.imageURL($0) } },
+                               front: frontBinding,
+                               zoomID: id)
+        return bubble(for: front, startsRun: startsRun,
+                      album: album,
+                      showsFooter: photos.contains { $0.id == messages.last?.id })
+            .accessibilityAction(named: Text("Reply")) { startReply(to: front) }
     }
 
     private func revealedTime(for message: StoredMessage) -> some View {
@@ -467,7 +740,9 @@ struct TextRoomView: View {
         let isImage = original.kind == .image
         return ReplyPreview(messageID: id,
                             author: author,
-                            snippet: isImage ? String(localized: "Photo") : (original.translatedBody ?? original.body),
+                            snippet: isImage ? String(localized: "Photo")
+                                : original.kind == .audio ? String(localized: "Voice message")
+                                : (original.translatedBody ?? original.body),
                             isImage: isImage,
                             isMissing: false)
     }
@@ -567,11 +842,13 @@ struct TextRoomView: View {
                     Task { await kad.acceptKeyChange(phone: phone) }
                 }
             )
-        } else if group?.isActive == false {
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .padding(.horizontal, 16)
+        } /*else if group?.isActive == false {
             inlineNote(icon: "rectangle.portrait.and.arrow.right",
                        text: String(localized: "You left this group."),
                        tint: .secondary)
-        } else if !isEncryptionReady {
+        }*/ else if !isEncryptionReady {
             inlineNote(icon: "lock.trianglebadge.exclamationmark",
                        text: String(localized: "Can't encrypt yet: verifying \(title)'s keys."),
                        tint: Palette.warn)
@@ -584,11 +861,11 @@ struct TextRoomView: View {
                 inlineNote(icon: "wifi.exclamationmark",
                            text: String(localized: "No internet: nearby members get messages now, the rest when you're back online."),
                            tint: .secondary)
-            } else if hasPendingPhoto {
+            } else if hasPendingMedia {
                 // Text can hop over the mesh; a photo cannot, so say so once
                 // here rather than leaving it sitting on "Sending".
                 inlineNote(icon: "photo.badge.exclamationmark",
-                           text: String(localized: "Photos need Wi-Fi or mobile data. They'll send when you're back online."),
+                           text: String(localized: "Photos and voice messages need Wi-Fi or mobile data. They'll send when you're back online."),
                            tint: .secondary)
             } else {
                 inlineNote(icon: "wifi.slash",
@@ -602,17 +879,23 @@ struct TextRoomView: View {
                 showSaveContact = true
             } label: {
                 Label("Save Contact", systemImage: "person.crop.circle.badge.plus")
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 16)
+                    .frame(minHeight: 40)
+                    .glassPill(interactive: true)
+                    .contentShape(Capsule())
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
             .disabled(savingContact)
-            .background(Palette.surface)
         }
     }
 
     /// One of ours is a photo that has not gone anywhere yet.
-    private var hasPendingPhoto: Bool {
-        messages.contains { $0.isFromMe && $0.kind == .image && $0.status == .pending }
+    private var hasPendingMedia: Bool {
+        messages.contains { $0.isFromMe && ($0.kind == .image || $0.kind == .audio) && $0.status == .pending }
     }
 
     private func inlineNote(icon: String, text: String, tint: Color) -> some View {
@@ -624,11 +907,11 @@ struct TextRoomView: View {
             Image(systemName: icon)
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
         .padding(.vertical, 8)
+        .glassPill()
+        .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.surface)
-        .overlay(alignment: .top) { Divider() }
         .accessibilityElement(children: .combine)
     }
 
@@ -637,12 +920,20 @@ struct TextRoomView: View {
             return String(localized: "Review the security code change before sending.")
         }
         if group?.isActive == false {
-            return String(localized: "You can't send messages to a group you've left.")
+            return String(localized: "You left left this group.")
         }
         return nil
     }
 
     // MARK: Actions
+
+    /// Opens a group member's card. Someone you never saved may have no
+    /// record at all, so they get an unsaved stand-in; the card then offers
+    /// "Add as Contact".
+    private func openMemberCard(_ phone: String) {
+        memberCard = store.contact(for: phone)
+            ?? Contact(phone: phone, name: phone, isPendingContact: true)
+    }
 
     private func saveContact() async {
         guard let contact else { return }
@@ -670,6 +961,19 @@ struct TextRoomView: View {
         Task { await kad.sendImage(jpeg, to: conversationID, replyingTo: replyTo) }
     }
 
+    private func sendAudio(_ audio: Data) async -> Bool {
+        guard !isSendBlocked else { return false }
+        let replyTo = replyingToID
+        kad.lastError = nil
+        let saved = await kad.sendAudio(audio, to: conversationID, replyingTo: replyTo)
+        if saved {
+            replyingToID = nil
+        } else {
+            voiceSendError = kad.lastError ?? String(localized: "Couldn't save that voice message.")
+        }
+        return saved
+    }
+
     private func retry(_ message: StoredMessage) {
         Task { await kad.retry(messageID: message.id, conversationID: conversationID) }
     }
@@ -678,6 +982,14 @@ struct TextRoomView: View {
         guard UserDefaults.standard.bool(forKey: AppConfig.Keys.sendTypingIndicators) else { return }
         kad.userIsTyping(in: conversationID)
     }
+}
+
+/// Whether the thread fits on screen, and whether it has drifted off the top.
+private struct ThreadFit: Equatable {
+    var fits: Bool
+    var offTop: Bool
+    var bottomInset: CGFloat
+    var nearBottom: Bool
 }
 
 // MARK: - Swipe rows
@@ -732,6 +1044,21 @@ private struct SwipeableRow<Bubble: View, Time: View>: View {
     }
 }
 
+// MARK: - Full-screen photos
+
+/// What the full-screen viewer shows: one photo, or a stack's photos opened
+/// at the one tapped.
+private struct PhotoViewerItem: Identifiable {
+    let urls: [URL]
+    let startIndex: Int
+    /// The bubble or stack the viewer zooms out of and back into.
+    let sourceID: AnyHashable
+    /// The album row whose front card follows the viewer, if any.
+    let albumID: String?
+
+    var id: AnyHashable { sourceID }
+}
+
 // MARK: - URL as a sheet item
 
 extension URL: @retroactive Identifiable {
@@ -760,6 +1087,106 @@ private struct TopBar<Bar: View>: ViewModifier {
                 .scrollEdgeEffectStyle(.soft, for: .top)
         } else {
             content.safeAreaInset(edge: .top) { bar }
+        }
+    }
+}
+
+private struct BottomBar<Bar: View>: ViewModifier {
+    @ViewBuilder let bar: Bar
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .safeAreaBar(edge: .bottom, spacing: 0) { bar }
+                .scrollEdgeEffectStyle(.soft, for: .bottom)
+        } else {
+            content.safeAreaInset(edge: .bottom, spacing: 0) { bar }
+        }
+    }
+}
+
+// MARK: - Thread layout
+
+/// The thread as rows, with the facts the rows need, worked out together.
+private struct ThreadLayout {
+    let rows: [ChatRowItem]
+    /// Group messages that carry their sender's name and photo.
+    let runStarts: Set<String>
+    /// Messages where the other side starts talking, which get extra space.
+    let senderChanges: Set<String>
+    /// The stack each stacked photo sits in, by message id.
+    let albumIDs: [String: String]
+}
+
+/// Keeps the last layout and the messages it came from. Comparing the
+/// messages is cheap when they haven't changed (the arrays share storage),
+/// so the layout is only rebuilt when the thread really changes.
+private final class ThreadLayoutCache {
+    private var source: [StoredMessage]?
+    private var isGroup = false
+    private var layout: ThreadLayout?
+
+    func layout(for messages: [StoredMessage], isGroup: Bool,
+                make: () -> ThreadLayout) -> ThreadLayout {
+        if let layout, self.isGroup == isGroup, source == messages { return layout }
+        let fresh = make()
+        source = messages
+        self.isGroup = isGroup
+        layout = fresh
+        return fresh
+    }
+}
+
+// MARK: - Scroll state
+
+/// Scroll facts for callbacks only. A plain class, so writing them never
+/// redraws anything.
+private final class ScrollFlags {
+    /// No drag or fling in progress, so the list may be moved for the user.
+    var isIdle = true
+    /// The newest message was in view and the reader hasn't scrolled away
+    /// since. Survives our own scrolls, so a bar that grows over several
+    /// frames (the attachment panel) keeps the thread following it.
+    var followsBottom = true
+    /// The reader has touched the thread since it opened.
+    var hasScrolled = false
+}
+
+@Observable
+private final class JumpButtonState {
+    /// Scrolled up into older messages.
+    var isAwayFromBottom = false
+    /// The very end of the thread is on screen. Ground truth for "at the
+    /// newest message": the distance check uses the thread's height, which
+    /// a lazy list only estimates and can be off by hundreds of points.
+    var isEndVisible = true
+
+    var isShown: Bool { isAwayFromBottom && !isEndVisible }
+}
+
+/// Its own view, so only it reads the jump state and only it redraws.
+private struct JumpToLatestButton: View {
+    let state: JumpButtonState
+    let action: () -> Void
+
+    var body: some View {
+        if state.isShown {
+            Button(action: action) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .frame(width: 44, height: 44)
+                    .background {
+                        Circle()
+                            .fill(Palette.surface)
+                            .shadow(color: Palette.shadow, radius: 10, y: 4)
+                    }
+                    .overlay(Circle().stroke(Palette.hairline, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Jump to latest messages"))
+            .padding(.trailing, 16)
+            .padding(.bottom, 12)
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
         }
     }
 }

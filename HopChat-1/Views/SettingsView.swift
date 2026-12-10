@@ -54,30 +54,36 @@ struct SettingsView: View {
     @AppStorage(AppConfig.Keys.displayName)   private var displayName   = ""
     @AppStorage(AppConfig.Keys.animatedBackground) private var animatedBackground = true
     @AppStorage(AppConfig.Keys.backgroundTheme) private var backgroundTheme = BackgroundTheme.plain.rawValue
+    @AppStorage(AppConfig.Keys.bubbleColor) private var bubbleHex = ""
+    @AppStorage(AppConfig.Keys.theirBubbleColorEnabled) private var colorsTheirs = false
+    @AppStorage(AppConfig.Keys.theirBubbleColor) private var theirBubbleStored = ""
+    @AppStorage(AppConfig.Keys.appLanguage) private var languageRaw = AppLanguage.system.rawValue
     @StateObject private var drawings = BackgroundDrawings.shared
     @State private var path: [SettingsPage] = []
+
+    private var theme: BackgroundTheme { .current(from: backgroundTheme) }
 
     /// The lava and the floating drawings move; a plain page on its own has
     /// nothing to animate.
     private var hasMovingBackground: Bool {
-        BackgroundTheme.current(from: backgroundTheme) != .plain || !drawings.items.isEmpty
+        theme != .plain || !drawings.items.isEmpty
     }
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                Group {
-                    profileSection
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    profilePill
                     privacySection
-                    translateSection
                     appearanceSection
                     accountSection
-                    aboutSection
                     developerSection
+                    aboutFooter
                 }
-                .backdropListRows()
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
             }
-            .listStyle(.insetGrouped)
+            .scrollIndicators(.hidden)
             .appBackground()
             // The tab bar shows only here, not on the pages pushed on top.
             // Set from the path so it slides back as the pop starts.
@@ -89,28 +95,34 @@ struct SettingsView: View {
 
     // MARK: - Profile
 
-    private var profileSection: some View {
-        Section {
-            NavigationLink(value: SettingsPage.profile) {
-                HStack(spacing: 14) {
-                    AvatarView(name: displayNameOrFallback,
-                               imageURL: SelfProfilePhoto.url,
-                               size: 52)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(displayNameOrFallback)
-                            .font(.headline)
-                        Text(phoneLabel)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .multilineTextAlignment(.leading)
+    private var profilePill: some View {
+        NavigationLink(value: SettingsPage.profile) {
+            HStack(spacing: 12) {
+                AvatarView(name: displayNameOrFallback,
+                           imageURL: SelfProfilePhoto.url,
+                           size: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(displayNameOrFallback)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Palette.ink)
+                    Text(phoneLabel)
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(Palette.muted)
                 }
-                .padding(.vertical, 6)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(Text("Profile. \(displayNameOrFallback). \(phoneLabel)"))
-                .accessibilityHint(Text("Edit your name and profile photo"))
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                chevron
             }
+            .padding(.leading, 12)
+            .padding(.trailing, 18)
+            .frame(minHeight: 72)
+            .settingsPill(plain: theme == .plain, cornerRadius: 28, interactive: true)
         }
+        .buttonStyle(.plain)
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("Profile. \(displayNameOrFallback). \(phoneLabel)"))
+        .accessibilityHint(Text("Edit your name and profile photo"))
     }
 
     private var displayNameOrFallback: String {
@@ -124,17 +136,14 @@ struct SettingsView: View {
     // MARK: - Privacy & notifications
 
     private var privacySection: some View {
-        Section {
-            NavigationLink(value: SettingsPage.privacy) {
-                Label("Privacy & Security", systemImage: "lock.shield")
-            }
-
-            NavigationLink(value: SettingsPage.notifications) {
-                Label("Notifications", systemImage: "bell.badge")
-            }
-
-            NavigationLink(value: SettingsPage.mesh) {
-                Label("Bluetooth mesh", systemImage: "dot.radiowaves.left.and.right")
+        Group {
+            sectionLabel("Privacy")
+            card {
+                link(.privacy, "Privacy & Security", symbol: "lock.shield")
+                rowDivider
+                link(.notifications, "Notifications", symbol: "bell.badge")
+                rowDivider
+                link(.mesh, "Bluetooth mesh", symbol: "dot.radiowaves.left.and.right")
             }
         }
     }
@@ -142,97 +151,188 @@ struct SettingsView: View {
     // MARK: - Appearance
 
     private var appearanceSection: some View {
-        Section {
-            NavigationLink(value: SettingsPage.background) {
-                Label("Background", systemImage: "paintpalette")
-            }
-            NavigationLink(value: SettingsPage.bubbleColor) {
-                Label("Bubble colour", systemImage: "bubble.right")
-            }
-            NavigationLink(value: SettingsPage.language) {
-                Label("Language", systemImage: "character.bubble")
-            }
-            if hasMovingBackground {
-                Toggle(isOn: $animatedBackground) {
-                    Text("Animated background")
+        Group {
+            sectionLabel("Look")
+            card {
+                link(.background, "Background", symbol: "paintpalette", value: theme.title)
+                rowDivider
+                link(.bubbleColor, "Bubble colour", symbol: "bubble.right", value: bubbleName,
+                     accessory: AnyView(bubbleDots))
+                rowDivider
+                link(.language, "Language", symbol: "character.bubble",
+                     value: (AppLanguage(rawValue: languageRaw) ?? .system).title)
+                if hasMovingBackground {
+                    rowDivider
+                    Toggle(isOn: $animatedBackground) {
+                        rowLabel("Animated background", symbol: "wind")
+                    }
+                    .padding(.leading, 10)
+                    .padding(.trailing, 16)
+                    .frame(minHeight: 54)
                 }
             }
-        } header: {
-            Text("Appearance")
-        } footer: {
+            footnote(Text("Auto-translate is set per chat: tap \(Image(systemName: "translate")) at the top of a chat. It runs on this phone."))
             if hasMovingBackground {
-                Text("The background also stays still with Reduce Motion or Low Power Mode on.")
+                footnote(Text("The background also stays still with Reduce Motion or Low Power Mode on."))
             }
         }
     }
 
-    // MARK: - Translate
-
-    private var translateSection: some View {
-        Section {
-            Label {
-                Text("Auto-translate is set per chat: open a chat and tap \(Image(systemName: "translate")) at the top.")
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: "translate")
+    /// Your bubble colour's dot, with theirs overlapping it when theirs are
+    /// coloured too.
+    private var bubbleDots: some View {
+        HStack(spacing: -4) {
+            if colorsTheirs {
+                Circle()
+                    .fill(BubbleColor.color(from: BubbleColor.theirHex(from: theirBubbleStored, mine: bubbleHex)))
+                    .frame(width: 12, height: 12)
             }
-            .foregroundStyle(.secondary)
-        } header: {
-            Text("Translate")
-        } footer: {
-            Text("Translation happens on this device. Nothing is sent to a translation service.")
+            Circle()
+                .fill(BubbleColor.color(from: bubbleHex))
+                .frame(width: 12, height: 12)
         }
+    }
+
+    /// The preset's name, or "Custom" for a colour from the picker.
+    private var bubbleName: String {
+        let hex = BubbleColor.hex(from: bubbleHex)
+        return BubbleColor.presets.first { $0.hex == hex }?.name ?? String(localized: "Custom")
     }
 
     // MARK: - Account
 
     private var accountSection: some View {
-        Section {
-            NavigationLink(value: SettingsPage.changeNumber) {
-                Label("Change phone number", systemImage: "phone.arrow.up.right")
+        Group {
+            sectionLabel("Account")
+            card {
+                ShareLink(item: AppConfig.inviteURL,
+                          subject: Text("Join me on hoppin"),
+                          message: Text("Let's chat on hoppin. Messages are end-to-end encrypted.")) {
+                    pillRow("Invite a friend", symbol: "square.and.arrow.up")
+                }
+                .buttonStyle(SettingsRowButtonStyle())
+                .accessibilityHint(Text("Opens the share sheet with a link to hoppin"))
+                rowDivider
+                link(.changeNumber, "Change phone number", symbol: "phone.arrow.up.right")
+                rowDivider
+                NavigationLink(value: SettingsPage.deleteAccount) {
+                    pillRow("Delete account", symbol: "trash", tint: .red, showsChevron: false)
+                }
+                .buttonStyle(SettingsRowButtonStyle())
+                .accessibilityHint(Text("Permanently deletes your account, messages and keys"))
             }
-
-            NavigationLink(value: SettingsPage.deleteAccount) {
-                Label("Delete account", systemImage: "trash")
-                    .foregroundStyle(.red)
-            }
-            .tint(.red)
-            .accessibilityHint(Text("Permanently deletes your account, messages and keys"))
-        } header: {
-            Text("Account")
         }
     }
 
     // MARK: - About
 
-    private var aboutSection: some View {
-        Section {
-            LabeledContent {
-                Text(AppConfig.appVersion)
-            } label: {
-                Text("Version")
+    private var aboutFooter: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 18) {
+                Link("Privacy", destination: AppConfig.privacyURL)
+                Link("Terms", destination: AppConfig.termsURL)
+                Link("Support", destination: AppConfig.supportURL)
             }
-            .accessibilityElement(children: .combine)
-
-            Link(destination: AppConfig.privacyURL) {
-                Label("Privacy policy", systemImage: "hand.raised")
-            }
-            Link(destination: AppConfig.termsURL) {
-                Label("Terms of service", systemImage: "doc.text")
-            }
-            Link(destination: AppConfig.supportURL) {
-                Label("Support", systemImage: "questionmark.circle")
-            }
-
-            ShareLink(item: AppConfig.inviteURL,
-                      subject: Text("Join me on hoppin"),
-                      message: Text("Let's chat on hoppin. Messages are end-to-end encrypted.")) {
-                Label("Invite a friend", systemImage: "square.and.arrow.up")
-            }
-            .accessibilityHint(Text("Opens the share sheet with a link to hoppin"))
-        } header: {
-            Text("About")
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(Palette.ink)
+            Text("hoppin \(AppConfig.appVersion)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Palette.muted)
+                .accessibilityLabel(Text("Version \(AppConfig.appVersion)"))
         }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 24)
+    }
+
+    // MARK: - Rows
+
+    /// One section's rows in a single glass card.
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .settingsPill(plain: theme == .plain, cornerRadius: 26)
+    }
+
+    /// A hairline between rows, starting under the title so the icons stand
+    /// on their own.
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(Palette.hairline)
+            .frame(height: 1)
+            .padding(.leading, 56)
+            .accessibilityHidden(true)
+    }
+
+    private func sectionLabel(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.caption2.weight(.semibold))
+            .textCase(.uppercase)
+            .tracking(0.8)
+            .foregroundStyle(Palette.muted)
+            .padding(.horizontal, 16)
+            .padding(.top, 18)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func footnote(_ text: Text) -> some View {
+        text
+            .font(.footnote)
+            .foregroundStyle(Palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.forward")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Palette.muted)
+            .accessibilityHidden(true)
+    }
+
+    /// The icon in its little circle, then the title.
+    private func rowLabel(_ title: LocalizedStringKey, symbol: String,
+                          tint: Color = Palette.ink) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 34, height: 34)
+                .background(Palette.ink.opacity(0.07), in: Circle())
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.body)
+        }
+        .foregroundStyle(tint)
+    }
+
+    private func pillRow(_ title: LocalizedStringKey, symbol: String,
+                         value: String? = nil, tint: Color = Palette.ink,
+                         showsChevron: Bool = true, accessory: AnyView? = nil) -> some View {
+        HStack(spacing: 8) {
+            rowLabel(title, symbol: symbol, tint: tint)
+            Spacer(minLength: 8)
+            accessory
+            if let value {
+                Text(value)
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+            }
+            if showsChevron { chevron }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 18)
+        .frame(minHeight: 54)
+        .contentShape(Rectangle())
+    }
+
+    private func link(_ page: SettingsPage, _ title: LocalizedStringKey,
+                      symbol: String, value: String? = nil, accessory: AnyView? = nil) -> some View {
+        NavigationLink(value: page) {
+            pillRow(title, symbol: symbol, value: value, accessory: accessory)
+        }
+        .buttonStyle(SettingsRowButtonStyle())
     }
 
     // MARK: - Pages
@@ -263,14 +363,41 @@ struct SettingsView: View {
     @ViewBuilder
     private var developerSection: some View {
         #if DEBUG
-        Section {
-            NavigationLink(value: SettingsPage.developer) {
-                Label("Developer", systemImage: "hammer")
-            }
-        } footer: {
-            Text("Debug builds only. Not present in the App Store build.")
+        sectionLabel("Developer")
+        card {
+            link(.developer, "Developer", symbol: "hammer")
         }
+        footnote(Text("Debug builds only. Not present in the App Store build."))
         #endif
+    }
+}
+
+extension View {
+    /// A settings row's capsule: glass over the lava, and the website's
+    /// surface card on the plain page, where glass would have nothing to
+    /// show through it.
+    @ViewBuilder func settingsPill(plain: Bool, cornerRadius: CGFloat = 27,
+                                   interactive: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if plain {
+            background {
+                shape.fill(Palette.surface)
+                    .shadow(color: Palette.shadow.opacity(0.5), radius: 10, y: 4)
+            }
+            .overlay(shape.stroke(Palette.hairline, lineWidth: 1))
+        } else {
+            glassPill(cornerRadius: cornerRadius, interactive: interactive)
+        }
+    }
+}
+
+/// A row inside a settings card: a faint ink wash while it is pressed, as
+/// the card itself doesn't move.
+private struct SettingsRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Palette.ink.opacity(configuration.isPressed ? 0.06 : 0))
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 

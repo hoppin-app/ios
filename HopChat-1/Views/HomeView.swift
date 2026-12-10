@@ -46,8 +46,10 @@ enum ConversationNaming {
     }
 
     static func avatarURL(for conversationID: String, store: ConversationStore) -> URL? {
-        guard ConversationStore.groupID(from: conversationID) == nil,
-              let filename = store.contact(for: conversationID)?.avatarFilename else { return nil }
+        if let groupID = ConversationStore.groupID(from: conversationID) {
+            return store.group(id: groupID)?.avatarFilename.map { store.avatarURL($0) }
+        }
+        guard let filename = store.contact(for: conversationID)?.avatarFilename else { return nil }
         return store.avatarURL(filename)
     }
 
@@ -65,6 +67,7 @@ enum ConversationNaming {
         guard let message else { return String(localized: "No messages yet") }
         if message.isDeleted { return String(localized: "This message was deleted") }
         if message.kind == .image { return String(localized: "📷 Photo") }
+        if message.kind == .audio { return String(localized: "Voice message") }
         let body = message.translatedBody ?? message.body
         return body.isEmpty ? String(localized: "Message") : body
     }
@@ -638,7 +641,7 @@ struct ChatListView: View {
         ConversationSummary(
             id: conversationID,
             title: group.name.isEmpty ? String(localized: "Group") : group.name,
-            avatarURL: nil,
+            avatarURL: group.avatarFilename.map { store.avatarURL($0) },
             isGroup: true,
             peerPhone: nil,
             groupID: group.id,

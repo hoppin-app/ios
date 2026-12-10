@@ -51,6 +51,8 @@
 	<string>hoppin uses Face ID to unlock the app when you turn on app lock.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>hoppin uses the local network to deliver your encrypted messages directly to nearby hoppin users. Messages are also delivered through our relay server over the internet.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>hoppin uses the microphone to record voice messages you choose to send.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>hoppin saves photos you receive in a chat to your photo library.</string>
 	<key>UIApplicationSceneManifest</key>

@@ -64,7 +64,7 @@ struct NewGroupView: View {
                     hero(picked)
                     nameCard
                     if !picked.isEmpty {
-                        pills(picked)
+                        PickedMemberPills(picked: picked, selected: $selected)
                     }
                     if let errorMessage {
                         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -78,7 +78,7 @@ struct NewGroupView: View {
                         .padding(.horizontal, 4)
                         .padding(.top, 8)
                         .accessibilityAddTraits(.isHeader)
-                    memberCard(candidates)
+                    MemberPickerCard(candidates: candidates, selected: $selected, limit: maxOthers)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
@@ -87,7 +87,11 @@ struct NewGroupView: View {
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
 
-            createButton
+            GroupActionButton(title: String(localized: "Create Group"),
+                              isWorking: isCreating,
+                              isEnabled: canCreate) {
+                Task { await create() }
+            }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .appBackground()
@@ -174,9 +178,38 @@ struct NewGroupView: View {
         .onTapGesture { nameFocused = true }
     }
 
-    // MARK: Picked
+    // MARK: Actions
 
-    private func pills(_ picked: [Contact]) -> some View {
+    private func avatarURL(_ contact: Contact) -> URL? {
+        contact.avatarFilename.map { store.avatarURL($0) }
+    }
+
+    private func create() async {
+        nameFocused = false
+        isCreating = true
+        errorMessage = nil
+        defer { isCreating = false }
+        do {
+            let group = try await kad.createGroup(name: trimmedName, members: Array(selected))
+            Log.ui.info("Group created with \(group.members.count, privacy: .public) members")
+            onCreated(group)
+            dismiss()
+        } catch {
+            errorMessage = describe(error)
+            Log.ui.error("Group creation failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+}
+
+// MARK: - Shared member picking
+
+/// The people picked so far, as pills you tap to remove.
+struct PickedMemberPills: View {
+
+    let picked: [Contact]
+    @Binding var selected: Set<String>
+
+    var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(picked) { contact in
@@ -203,12 +236,25 @@ struct NewGroupView: View {
         .scrollIndicators(.hidden)
     }
 
-    // MARK: Members
+    private func firstName(_ name: String) -> String {
+        name.split(separator: " ").first.map(String.init) ?? name
+    }
+}
 
-    @ViewBuilder
-    private func memberCard(_ candidates: [Contact]) -> some View {
+/// Everyone you can pick, in one card, with a check on the right. Stops
+/// letting you pick once `limit` people are selected.
+struct MemberPickerCard: View {
+
+    let candidates: [Contact]
+    @Binding var selected: Set<String>
+    let limit: Int
+    var emptyText: String = String(localized: "No contacts available. Add people from the People tab first.")
+
+    private let store = ConversationStore.shared
+
+    var body: some View {
         if candidates.isEmpty {
-            Text("No contacts available. Add people from the People tab first.")
+            Text(emptyText)
                 .font(.subheadline)
                 .foregroundStyle(Palette.muted)
                 .padding(16)
@@ -223,20 +269,22 @@ struct NewGroupView: View {
                             .frame(height: 1)
                             .padding(.leading, 66)
                     }
-                    memberRow(contact)
+                    row(contact)
                 }
             }
             .hopCard(20)
         }
     }
 
-    private func memberRow(_ contact: Contact) -> some View {
+    private func row(_ contact: Contact) -> some View {
         let isSelected = selected.contains(contact.phone)
-        let isDisabled = !isSelected && selected.count >= maxOthers
+        let isDisabled = !isSelected && selected.count >= limit
 
         return Button { toggle(contact.phone) } label: {
             HStack(spacing: 12) {
-                AvatarView(name: contact.displayName, imageURL: avatarURL(contact), size: 40)
+                AvatarView(name: contact.displayName,
+                           imageURL: contact.avatarFilename.map { store.avatarURL($0) },
+                           size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(contact.displayName)
                         .font(.body)
@@ -274,17 +322,30 @@ struct NewGroupView: View {
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
-    // MARK: Create
+    private func toggle(_ phone: String) {
+        if selected.contains(phone) {
+            selected.remove(phone)
+        } else if selected.count < limit {
+            selected.insert(phone)
+        }
+    }
+}
 
-    private var createButton: some View {
-        Button {
-            Task { await create() }
-        } label: {
+/// The black capsule at the bottom of the group screens.
+struct GroupActionButton: View {
+
+    let title: String
+    let isWorking: Bool
+    let isEnabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
             Group {
-                if isCreating {
+                if isWorking {
                     ProgressView().tint(Palette.onInk)
                 } else {
-                    Text("Create Group")
+                    Text(title)
                 }
             }
             .font(.headline)
@@ -294,117 +355,11 @@ struct NewGroupView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(!canCreate)
-        .opacity(canCreate || isCreating ? 1 : 0.35)
+        .disabled(!isEnabled || isWorking)
+        .opacity(isEnabled || isWorking ? 1 : 0.35)
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 12)
-    }
-
-    // MARK: Actions
-
-    private func toggle(_ phone: String) {
-        if selected.contains(phone) {
-            selected.remove(phone)
-        } else if selected.count < maxOthers {
-            selected.insert(phone)
-        }
-    }
-
-    private func avatarURL(_ contact: Contact) -> URL? {
-        contact.avatarFilename.map { store.avatarURL($0) }
-    }
-
-    private func firstName(_ name: String) -> String {
-        name.split(separator: " ").first.map(String.init) ?? name
-    }
-
-    private func create() async {
-        nameFocused = false
-        isCreating = true
-        errorMessage = nil
-        defer { isCreating = false }
-        do {
-            let group = try await kad.createGroup(name: trimmedName, members: Array(selected))
-            Log.ui.info("Group created with \(group.members.count, privacy: .public) members")
-            onCreated(group)
-            dismiss()
-        } catch {
-            errorMessage = describe(error)
-            Log.ui.error("Group creation failed: \(String(describing: error), privacy: .public)")
-        }
-    }
-}
-
-// MARK: - Reusable member picker
-
-struct ContactMultiPickerSection: View {
-
-    @Binding var selected: Set<String>
-    let candidates: [Contact]
-    let limit: Int
-    let header: String
-    var footer: String?
-
-    @StateObject private var store = ConversationStore.shared
-
-    var body: some View {
-        Section {
-            if candidates.isEmpty {
-                Text("No contacts available. Add people from the People tab first.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(candidates) { contact in
-                    let isSelected = selected.contains(contact.phone)
-                    let isDisabled = !isSelected && selected.count >= limit
-
-                    Button {
-                        toggle(contact.phone)
-                    } label: {
-                        HStack(spacing: 12) {
-                            AvatarView(name: contact.displayName,
-                                       imageURL: contact.avatarFilename.map { store.avatarURL($0) },
-                                       size: 36)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(contact.displayName)
-                                    .font(.body)
-                                    .foregroundStyle(isDisabled ? .secondary : .primary)
-                                if contact.displayName != contact.phone {
-                                    Text(contact.phone)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(isSelected ? Color.accentColor : Color(.tertiaryLabel))
-                                .accessibilityHidden(true)
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .disabled(isDisabled)
-                    .accessibilityLabel(Text(contact.displayName))
-                    .accessibilityValue(Text(isSelected ? "Selected" : "Not selected"))
-                    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-                }
-            }
-        } header: {
-            Text(header)
-        } footer: {
-            if let footer {
-                Text(footer)
-            }
-        }
-    }
-
-    private func toggle(_ phone: String) {
-        if selected.contains(phone) {
-            selected.remove(phone)
-        } else if selected.count < limit {
-            selected.insert(phone)
-        }
     }
 }
 

@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import CoreGraphics
 
 // MARK: - Contact
 
@@ -71,6 +72,7 @@ nonisolated struct ChatGroup: Codable, Identifiable, Hashable, Sendable {
     var translateLanguage: String? = nil
     /// Hidden from the main chat list (local-only).
     var isArchived: Bool? = nil
+    var avatarFilename: String? = nil
 
     init(id: String,
          name: String,
@@ -147,7 +149,7 @@ nonisolated enum MessageRoute: String, Codable, Sendable {
 }
 
 nonisolated enum MessageKind: String, Codable, Sendable {
-    case text, image, system
+    case text, image, audio, system
 }
 
 // MARK: - Stored message
@@ -160,6 +162,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
     var kind: MessageKind
     var body: String
     var imageFilename: String?
+    var audioFilename: String?
     let timestamp: Date
     var status: MessageStatus
     let isFromMe: Bool
@@ -172,6 +175,10 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
     var replyToID: String? = nil
     /// How it travelled (nil until sent, and for messages from older versions).
     var route: MessageRoute? = nil
+    /// Upright pixel size of a photo, so its bubble is sized without opening
+    /// the file. Nil for messages saved before this was recorded.
+    var imageWidth: Int? = nil
+    var imageHeight: Int? = nil
 
     init(id: String = UUID().uuidString,
          conversationID: String,
@@ -180,6 +187,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
          kind: MessageKind = .text,
          body: String,
          imageFilename: String? = nil,
+         audioFilename: String? = nil,
          // Relay time, the clock incoming messages are dated by, so a phone
          // whose clock is off still orders its own messages among theirs.
          timestamp: Date = ServerClock.now(),
@@ -191,7 +199,8 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
          attempts: Int = 0,
          lastAttemptAt: Date? = nil,
          replyToID: String? = nil,
-         route: MessageRoute? = nil) {
+         route: MessageRoute? = nil,
+         imageSize: CGSize? = nil) {
         self.id = id
         self.conversationID = conversationID
         self.fromPhone = fromPhone
@@ -199,6 +208,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
         self.kind = kind
         self.body = body
         self.imageFilename = imageFilename
+        self.audioFilename = audioFilename
         self.timestamp = timestamp
         self.status = status
         self.isFromMe = isFromMe
@@ -209,6 +219,14 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
         self.lastAttemptAt = lastAttemptAt
         self.replyToID = replyToID
         self.route = route
+        self.imageWidth = imageSize.map { Int($0.width) }
+        self.imageHeight = imageSize.map { Int($0.height) }
+    }
+
+    /// The stored photo size, when known.
+    var imageSize: CGSize? {
+        guard let imageWidth, let imageHeight, imageWidth > 0, imageHeight > 0 else { return nil }
+        return CGSize(width: imageWidth, height: imageHeight)
     }
 
     /// Counts toward an unread badge.
@@ -226,6 +244,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
                       kind: kind,
                       body: body,
                       imageFilename: imageFilename,
+                      audioFilename: audioFilename,
                       timestamp: timestamp,
                       status: status,
                       isFromMe: isFromMe,
@@ -235,7 +254,8 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
                       attempts: attempts,
                       lastAttemptAt: lastAttemptAt,
                       replyToID: replyToID,
-                      route: route)
+                      route: route,
+                      imageSize: imageSize)
     }
 }
 

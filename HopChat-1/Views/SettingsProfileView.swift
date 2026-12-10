@@ -332,7 +332,7 @@ struct SettingsProfileView: View {
         HStack(spacing: 12) {
             fact(symbol: "person.2.fill",
                  title: String(localized: "Visible to"),
-                 value: String(localized: "Contacts"))
+                 value: String(localized: "Contacts and senders"))
             fact(symbol: "lock.fill",
                  title: String(localized: "On the relay"),
                  value: String(localized: "Never"))
@@ -352,7 +352,7 @@ struct SettingsProfileView: View {
     }
 
     private var footnote: some View {
-        Text("Your name and photo are sent, encrypted, to people in your contacts. They are never stored on the relay server.")
+        Text("Your name and photo are sent, encrypted, to your contacts and people who message you. They are never stored on the relay server.")
             .font(.footnote)
             .foregroundStyle(Palette.muted)
             .padding(.horizontal, 4)

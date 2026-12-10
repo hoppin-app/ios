@@ -142,16 +142,6 @@ struct SettingsLanguageView: View {
                 } footer: {
                     Text("iOS also has a Preferred Language for each app, on hoppin's own Settings page.")
                 }
-
-                Section {
-                    Toggle(isOn: $typingSuggestions) {
-                        Text("Typing suggestions")
-                    }
-                } header: {
-                    Text("Writing")
-                } footer: {
-                    Text("Offers spelling corrections as you write, using the dictionaries already on this device. Nothing you type is sent anywhere.")
-                }
             }
             .backdropListRows()
         }

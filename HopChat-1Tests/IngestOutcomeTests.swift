@@ -49,6 +49,93 @@ private struct Pair {
 @Suite("Ingest — accepted envelopes")
 struct IngestAcceptedTests {
 
+    @Test("a profile arriving before the first message is retained for the new contact")
+    func profileBeforeMessage() async throws {
+        let pair = try await Pair.make()
+        let photo = Data([1, 2, 3])
+        let profile = ChatPayload(kind: .profile, displayName: "Alice",
+                                  avatarJPEGBase64: photo.base64EncodedString())
+        let envelope = try EnvelopeFactory.seal(profile, from: pair.alice, to: pair.bob,
+                                                 timestamp: pair.now)
+        #expect(await pair.bob.service.processIncoming(envelope) == .accepted)
+        let contact = try #require(pair.bob.store.contact(for: pair.alice.phone))
+        #expect(!contact.isSaved)
+        #expect(contact.profileName == "Alice")
+        let filename = try #require(contact.avatarFilename)
+        #expect(try Data(contentsOf: pair.bob.store.avatarURL(filename)) == photo)
+
+        let message = try EnvelopeFactory.text("hello", from: pair.alice, to: pair.bob,
+                                               timestamp: pair.now)
+        #expect(await pair.bob.service.processIncoming(message) == .accepted)
+        #expect(pair.bob.store.contact(for: pair.alice.phone)?.avatarFilename == filename)
+    }
+
+    @Test("voice messages are sealed, fit the relay and persist in individual and group chats")
+    func voiceMessages() async throws {
+        let pair = try await Pair.make()
+        try pair.pinAliceOnBob()
+        let audio = Data(repeating: 0xff, count: ChatPayload.maxAudioBytes)
+        let encodedAudio = audio.base64EncodedString()
+        let payload = ChatPayload(kind: .audio, audioM4ABase64: encodedAudio,
+                                  sentAt: Int64(pair.now.timeIntervalSince1970))
+        let envelope = try EnvelopeFactory.seal(payload, from: pair.alice, to: pair.bob, timestamp: pair.now)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let envelopeJSON = try encoder.encode(envelope)
+        #expect(envelopeJSON.count <= 900 * 1024)
+        #expect(!String(decoding: envelopeJSON, as: UTF8.self).contains(encodedAudio))
+        let wire = WireMessage(type: .relayDeposit, senderPhone: pair.alice.phone,
+                               recipientPhone: pair.bob.phone, envelope: envelope)
+        #expect(try wire.encodedJSON().count <= WireFrame.maxFrameBytes)
+        #expect(await pair.bob.service.processIncoming(envelope) == .accepted)
+        let received = try #require(pair.bob.store.thread(pair.alice.phone).first)
+        #expect(received.kind == .audio)
+        let filename = try #require(received.audioFilename)
+        #expect(try Data(contentsOf: pair.bob.store.audioURL(filename)) == audio)
+        await pair.bob.store.flush()
+        let reloaded = ConversationStore(directory: pair.bob.store.directory, legacyDefaults: nil)
+        #expect(reloaded.thread(pair.alice.phone).first?.audioFilename == filename)
+
+        pair.bob.store.upsertGroup(ChatGroup(id: "g1", name: "Group",
+                                             members: [pair.alice.phone, pair.bob.phone],
+                                             admins: [pair.alice.phone]))
+        let group = ChatPayload(kind: .groupAudio, audioM4ABase64: encodedAudio,
+                                groupID: "g1", sentAt: Int64(pair.now.timeIntervalSince1970))
+        let groupEnvelope = try EnvelopeFactory.seal(group, from: pair.alice, to: pair.bob, timestamp: pair.now)
+        #expect(await pair.bob.service.processIncoming(groupEnvelope) == .accepted)
+        #expect(pair.bob.store.thread(ConversationStore.conversationID(group: "g1")).first?.kind == .audio)
+        pair.bob.store.deleteMessageLocally(messageID: received.id, conversationID: pair.alice.phone)
+        #expect(!FileManager.default.fileExists(atPath: pair.bob.store.audioURL(filename).path))
+    }
+
+    @Test("group voice messages from non-members are rejected")
+    func rejectsNonMemberVoice() async throws {
+        let pair = try await Pair.make()
+        pair.bob.store.upsertGroup(ChatGroup(id: "g1", name: "Group",
+                                             members: [pair.bob.phone], admins: [pair.bob.phone]))
+        let payload = ChatPayload(kind: .groupAudio, audioM4ABase64: "AQ==", groupID: "g1",
+                                  sentAt: Int64(pair.now.timeIntervalSince1970))
+        let envelope = try EnvelopeFactory.seal(payload, from: pair.alice, to: pair.bob, timestamp: pair.now)
+        #expect(await pair.bob.service.processIncoming(envelope) == .rejected)
+        #expect(pair.bob.store.thread(ConversationStore.conversationID(group: "g1")).isEmpty)
+    }
+
+    @Test("outgoing voice messages stay pending with protected local media while offline")
+    func outgoingVoiceOffline() async throws {
+        let pair = try await Pair.make()
+        let audio = Data([1, 2, 3])
+        await pair.alice.service.sendAudio(audio, to: pair.bob.phone)
+        let message = try #require(pair.alice.store.thread(pair.bob.phone).first)
+        #expect(message.kind == .audio)
+        #expect(message.status == .pending)
+        let filename = try #require(message.audioFilename)
+        #expect(try Data(contentsOf: pair.alice.store.audioURL(filename)) == audio)
+        #expect(pair.alice.store.markDeletedForEveryone(messageID: message.id,
+                                                        conversationID: pair.bob.phone,
+                                                        requestedBy: pair.alice.phone))
+        #expect(!FileManager.default.fileExists(atPath: pair.alice.store.audioURL(filename).path))
+    }
+
     @Test("a valid text envelope is accepted and stored")
     func acceptsValidMessage() async throws {
         let pair = try await Pair.make()

@@ -209,6 +209,10 @@ private struct ContactDetailContent: View {
     @State private var confirmDelete = false
     @State private var confirmBlock = false
     @State private var showReport = false
+    @State private var showAddContact = false
+    @State private var addContactName = ""
+    @State private var addingContact = false
+    @State private var addContactError: String?
     /// Drives the cascade: tiles rise in one after another once this flips.
     @State private var revealed = false
     /// Tapping the photo opens it full screen, zooming out of the avatar.
@@ -220,6 +224,9 @@ private struct ContactDetailContent: View {
     /// Always render the live record so blocking/renaming updates in place.
     private var live: Contact { store.contact(for: contact.phone) ?? contact }
     private var trustState: ContactTrustState { contactTrustState(for: live.phone, trust: trust) }
+    /// Someone you have only met in a group: no saved contact yet.
+    private var isSaved: Bool { store.contact(for: contact.phone)?.isSaved == true }
+    private var hasRecord: Bool { store.contact(for: contact.phone) != nil }
     private var isPanel: Bool { if case .panel = style { true } else { false } }
     private var encryptionReady: Bool { kad.isEncryptionReady(for: live.phone) }
     private var conversationID: String { ConversationStore.conversationID(peer: live.phone) }
@@ -271,6 +278,20 @@ private struct ContactDetailContent: View {
             }
         }
         .sheet(isPresented: $showReport) { ReportView(contact: live) }
+        .alert("Add as Contact", isPresented: $showAddContact) {
+            TextField("Name", text: $addContactName)
+            Button("Save") { Task { await addAsContact() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(live.phone)
+        }
+        .alert("Couldn't Add Contact",
+               isPresented: Binding(get: { addContactError != nil },
+                                    set: { if !$0 { addContactError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(addContactError ?? "")
+        }
         .alert("Edit Name", isPresented: $showEditName) {
             TextField("Display name", text: $editedName)
             Button("Save") {
@@ -407,13 +428,26 @@ private struct ContactDetailContent: View {
 
             VStack(spacing: 12) {
                 translateTile
-                Button {
-                    editedName = live.name
-                    showEditName = true
-                } label: {
-                    smallTile(String(localized: "Edit Name"), symbol: "pencil")
+                if isSaved {
+                    Button {
+                        editedName = live.name
+                        showEditName = true
+                    } label: {
+                        smallTile(String(localized: "Edit Name"), symbol: "pencil")
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button {
+                        // Prefill with the name they gave themselves.
+                        addContactName = live.displayName == live.phone ? "" : live.displayName
+                        showAddContact = true
+                    } label: {
+                        smallTile(String(localized: "Add as Contact"),
+                                  symbol: "person.crop.circle.badge.plus")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(addingContact)
                 }
-                .buttonStyle(.plain)
             }
             .frame(maxWidth: .infinity)
         }
@@ -487,9 +521,10 @@ private struct ContactDetailContent: View {
             fact(symbol: encryptionReady ? "lock.fill" : "lock.open",
                  title: String(localized: "Encryption"),
                  value: encryptionReady ? String(localized: "On") : String(localized: "Waiting"))
-            fact(symbol: "calendar",
+            fact(symbol: isSaved ? "calendar" : "person.crop.circle.badge.questionmark",
                  title: String(localized: "Added"),
-                 value: live.addedAt.formatted(.dateTime.month(.abbreviated).year()))
+                 value: isSaved ? live.addedAt.formatted(.dateTime.month(.abbreviated).year())
+                                : String(localized: "Not saved"))
         }
     }
 
@@ -519,7 +554,9 @@ private struct ContactDetailContent: View {
                 }
             }
             dangerPill("Report", symbol: "flag") { showReport = true }
-            dangerPill("Delete", symbol: "trash") { confirmDelete = true }
+            if hasRecord {
+                dangerPill("Delete", symbol: "trash") { confirmDelete = true }
+            }
         }
         .padding(.top, 6)
     }
@@ -539,6 +576,17 @@ private struct ContactDetailContent: View {
     }
 
     // MARK: Helpers
+
+    private func addAsContact() async {
+        addingContact = true
+        defer { addingContact = false }
+        let name = addContactName.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try await kad.addContact(phone: live.phone, name: name.isEmpty ? nil : name)
+        } catch {
+            addContactError = error.localizedDescription
+        }
+    }
 
     private func leave() {
         switch style {

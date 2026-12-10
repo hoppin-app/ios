@@ -2,21 +2,6 @@
 //  LavaBackground.swift
 //  HopChat-1
 //
-//  What sits behind every screen. By default that is the website's plain page
-//  colour (`AppBackground`); anyone who picks a colour theme in Settings ›
-//  Background colours gets the lava instead: a few large, softly coloured
-//  blobs drifting slowly, like a lava lamp seen through frosted glass.
-//
-//  Cost is kept near zero on purpose:
-//   • each blob is one radial-gradient layer that already fades to clear at
-//     its edge, so nothing is blurred at run time;
-//   • Core Animation plays the motion (see `ClockLayerView`): the app does no
-//     work per frame, so copies on screens you can't see cost nothing;
-//   • motion is a pure function of the clock, so every screen that shows the
-//     background shows the same frame and switching tabs never "jumps";
-//   • it holds still under Reduce Motion, in Low Power Mode, or when the
-//     user turns it off.
-//
 
 import SwiftUI
 import UIKit

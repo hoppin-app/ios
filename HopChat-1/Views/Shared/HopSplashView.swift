@@ -115,6 +115,57 @@ struct HopSplashView: View {
     }()
 }
 
+// MARK: - Still logo
+
+/// The logo, standing still: the splash's last frame (bubble shadow and
+/// rabbit) in the theme's colours. Shown where the splash hands over, like
+/// onboarding's first page, so the two read as one moment.
+struct HopLogoView: View {
+    var width: CGFloat = HopSplashView.logoWidth
+
+    var body: some View {
+        HopSplashStage(frame: .logo)
+            .frame(width: width, height: width * HopSplashData.stageAspect)
+            // The stage runs on below the logo; only the logo's frame counts
+            // for layout.
+            .frame(width: width, height: width * HopSplashData.logoAspect, alignment: .top)
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Curious rabbit
+
+/// The splash's rabbit at the moment it turns to look at you, with a "?" by
+/// its ears where the splash has its "!": who's there? The app switcher's
+/// privacy cover shows it.
+struct HopCuriousRabbitView: View {
+    var width: CGFloat = 120
+
+    /// The splash frame with the head turned to us and the "!" gone (1467 ms).
+    static let lookingFrame = 88
+
+    var body: some View {
+        let height = width * HopSplashData.stageAspect
+        HopSplashStage(frame: HopSplashFrame(image: Self.lookingFrame, rabbitOpacity: 1,
+                                             glowBlur: 0, glowScale: 1, glowOpacity: 0))
+            .frame(width: width, height: height)
+            .overlay(alignment: .topLeading) {
+                Text(verbatim: "?")
+                    .font(.system(size: width * 0.24, weight: .heavy, design: .rounded))
+                    .foregroundStyle(LinearGradient(colors: [Color("HopRabbitTop"), Color("HopRabbitBottom")],
+                                                    startPoint: .top, endPoint: .bottom))
+                    .rotationEffect(.degrees(14))
+                    .position(x: width * 0.68, y: height * 0.54)
+            }
+            // The stage is mostly empty above the sitting rabbit; lay out only
+            // the rabbit and its "?", centred.
+            .offset(x: width * 0.07)
+            .padding(.top, -height * 0.42)
+            .padding(.bottom, -height * 0.03)
+            .accessibilityHidden(true)
+    }
+}
+
 // MARK: - Drawing
 
 /// One frame on the stage: the bubble's shadow (it glows in once the rabbit is
