@@ -313,7 +313,7 @@ private struct GroupDetailContent: View {
                 CachedFileImage(url: url, maxPixel: 84 * 3)
                     .frame(width: 84, height: 84)
                     .clipShape(Circle())
-                    .matchedTransitionSource(id: "group-photo", in: photoZoom)
+                    .avatarZoomSource(id: "group-photo", in: photoZoom, size: 84, shadow: true)
             } else {
                 Circle().fill(Palette.canvas)
                     .overlay(Circle().fill(Palette.ink.opacity(0.08)))

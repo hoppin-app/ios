@@ -735,10 +735,17 @@ struct ChatListRow: View {
 
     @ViewBuilder
     private var avatar: some View {
+        let face = AvatarView(name: conversation.title,
+                              imageURL: conversation.avatarURL,
+                              size: 52)
+        // The photo itself is the zoom's source, round, without the presence
+        // dot, so the full-screen photo flies back into the circle.
         let picture = ZStack(alignment: .bottomTrailing) {
-            AvatarView(name: conversation.title,
-                       imageURL: conversation.avatarURL,
-                       size: 52)
+            if let avatarZoom, onTapAvatar != nil {
+                face.avatarZoomSource(id: conversation.id, in: avatarZoom, size: 52)
+            } else {
+                face
+            }
             if let presence {
                 PresenceDot(status: presence)
             }
@@ -746,13 +753,7 @@ struct ChatListRow: View {
         if let onTapAvatar {
             // Borderless, so only the avatar takes this tap and the rest of
             // the row still opens the chat.
-            Button(action: onTapAvatar) {
-                if let avatarZoom {
-                    picture.matchedTransitionSource(id: conversation.id, in: avatarZoom)
-                } else {
-                    picture
-                }
-            }
+            Button(action: onTapAvatar) { picture }
             .buttonStyle(.borderless)
         } else {
             picture
@@ -777,9 +778,9 @@ struct ChatListRow: View {
 
 // MARK: - New conversation sheet
 
-/// Laid out like the profile and Add Contact screens: the big two-line
-/// title, a black New group tile beside an Add contact tile, the people you
-/// talked to last, then everyone in one card.
+/// Laid out like the profile and a contact's card: the big two-line title,
+/// a prominent glass New group tile beside an Add contact tile, the people
+/// you talked to last, then everyone in one glass card, rising in turn.
 struct NewConversationSheet: View {
 
     let onPick: (String) -> Void
@@ -795,6 +796,8 @@ struct NewConversationSheet: View {
     /// on every redraw or keystroke.
     @State private var available: [Contact] = []
     @State private var recent: [Contact] = []
+    @State private var revealed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Below this many contacts the Recent row would only repeat the list.
     private static let recentThreshold = 4
@@ -810,18 +813,23 @@ struct NewConversationSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    hero
-                    tiles
+                    hero.rise(0, revealed)
+                    tiles.rise(1, revealed)
                     if query.isEmpty && !recent.isEmpty {
-                        sectionLabel(String(localized: "Recent"))
-                        recentRow(recent)
+                        Group {
+                            sectionLabel(String(localized: "Recent"))
+                            recentRow(recent)
+                        }
+                        .rise(2, revealed)
                     }
                     if !available.isEmpty {
                         sectionLabel(query.isEmpty
                                      ? String(localized: "All contacts · \(available.count)")
                                      : String(localized: "Results · \(shown.count)"))
+                            .rise(3, revealed)
                     }
                     contactCard(shown, hasContacts: !available.isEmpty)
+                        .rise(3, revealed)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
@@ -830,6 +838,11 @@ struct NewConversationSheet: View {
             .scrollDismissesKeyboard(.interactively)
             .appBackground()
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                if reduceMotion { revealed = true; return }
+                try? await Task.sleep(for: .milliseconds(100))
+                withAnimation { revealed = true }
+            }
             .onReceive(store.$contacts) { contacts in
                 available = contacts
                     .filter { $0.isSaved && !$0.isBlocked }
@@ -876,40 +889,32 @@ struct NewConversationSheet: View {
     private var tiles: some View {
         HStack(spacing: 12) {
             Button { showNewGroup = true } label: {
-                tile(String(localized: "New group"), symbol: "person.3.fill", inked: true)
+                tile(String(localized: "New group"), symbol: "person.3.fill", prominent: true)
             }
             .buttonStyle(.plain)
 
             Button { showAddContact = true } label: {
-                tile(String(localized: "Add contact"), symbol: "person.crop.circle.badge.plus", inked: false)
+                tile(String(localized: "Add contact"), symbol: "person.crop.circle.badge.plus", prominent: false)
             }
             .buttonStyle(.plain)
         }
         .fixedSize(horizontal: false, vertical: true)
+        // Rendered together, like the profile's tiles.
+        .glassGroup(spacing: 4)
     }
 
-    @ViewBuilder
-    private func tile(_ title: String, symbol: String, inked: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        let content = VStack(alignment: .leading) {
+    /// The profile's big glass tile; `prominent` tints the screen's main one.
+    private func tile(_ title: String, symbol: String, prominent: Bool) -> some View {
+        VStack(alignment: .leading) {
             Image(systemName: symbol).font(.title2)
             Spacer(minLength: 12)
             Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
         }
+        .foregroundStyle(Palette.ink)
         .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
-
-        if inked {
-            content
-                .foregroundStyle(Palette.onInk)
-                .background(Palette.inkFill, in: shape)
-                .contentShape(shape)
-        } else {
-            content
-                .foregroundStyle(Palette.ink)
-                .hopCard(24)
-                .contentShape(shape)
-        }
+        .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
+        .glassPill(cornerRadius: 24, interactive: true, tint: prominent ? .glassProminent : nil)
+        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
     // MARK: Recent
@@ -963,7 +968,7 @@ struct NewConversationSheet: View {
                 .foregroundStyle(Palette.muted)
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .hopCard(20)
+                .glassPill(cornerRadius: 20)
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, contact in
@@ -976,7 +981,7 @@ struct NewConversationSheet: View {
                     contactRow(contact)
                 }
             }
-            .hopCard(20)
+            .glassPill(cornerRadius: 20)
         }
     }
 

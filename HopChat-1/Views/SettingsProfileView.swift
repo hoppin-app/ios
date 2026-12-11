@@ -221,10 +221,9 @@ struct SettingsProfileView: View {
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: "camera.fill")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Palette.onInk)
-                        .frame(width: 28, height: 28)
-                        .background(Palette.ink, in: Circle())
-                        .overlay(Circle().stroke(Palette.canvas, lineWidth: 2))
+                        .foregroundStyle(Palette.ink)
+                        .frame(width: 30, height: 30)
+                        .glassCircle(interactive: false)
                         .offset(x: 2, y: 2)
                 }
         }
@@ -239,11 +238,11 @@ struct SettingsProfileView: View {
                 CachedFileImage(url: avatarURL, maxPixel: 84 * 3)
                     .frame(width: 84, height: 84)
                     .clipShape(Circle())
-                    .matchedTransitionSource(id: "profile-photo", in: photoZoom)
+                    .avatarZoomSource(id: "profile-photo", in: photoZoom, size: 84, shadow: true)
             } else {
                 // AvatarView's quiet look, with initials sized for a hero.
-                Circle().fill(Palette.canvas)
-                    .overlay(Circle().fill(Palette.ink.opacity(0.08)))
+                Color.clear
+                    .glassCircle(interactive: false)
                     .overlay(Text(AvatarView.initials(for: displayName.isEmpty ? "?" : displayName))
                         .font(.system(size: 30, weight: .semibold, design: .rounded))
                         .foregroundStyle(Palette.muted))
@@ -263,10 +262,10 @@ struct SettingsProfileView: View {
                     Spacer()
                     Text(avatarURL == nil ? "Add photo" : "Change photo").font(.headline)
                 }
-                .foregroundStyle(Palette.onInk)
+                .foregroundStyle(Palette.ink)
                 .padding(16)
                 .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
-                .background(Palette.inkFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .glassPill(cornerRadius: 24, interactive: true, tint: .glassProminent)
                 .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -295,12 +294,15 @@ struct SettingsProfileView: View {
                     .foregroundStyle(Palette.ink)
                     .padding(16)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .hopCard(24)
+                    .glassPill(cornerRadius: 24, interactive: true)
                     .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        // Rendered together; a small spacing so the tiles don't melt into
+        // each other across the 12 pt gaps.
+        .glassGroup(spacing: 4)
     }
 
     private func editNameButton<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
@@ -322,7 +324,7 @@ struct SettingsProfileView: View {
         .foregroundStyle(tint)
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, minHeight: 49)
-        .hopCard(18)
+        .glassPill(cornerRadius: 18, interactive: true)
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
@@ -337,6 +339,8 @@ struct SettingsProfileView: View {
                  title: String(localized: "On the relay"),
                  value: String(localized: "Never"))
         }
+        .fixedSize(horizontal: false, vertical: true)   // both tiles as tall as the taller
+        .glassGroup(spacing: 4)
     }
 
     private func fact(symbol: String, title: String, value: String) -> some View {
@@ -346,8 +350,8 @@ struct SettingsProfileView: View {
             Text(value).font(.headline)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .hopCard(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .glassPill(cornerRadius: 20)
         .accessibilityElement(children: .combine)
     }
 
@@ -367,8 +371,9 @@ struct SettingsProfileView: View {
             Label("Change number", systemImage: "phone.arrow.up.right")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(Palette.ink)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(Palette.ink.opacity(0.06), in: Capsule())
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .glassCapsule()
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .padding(.top, 6)

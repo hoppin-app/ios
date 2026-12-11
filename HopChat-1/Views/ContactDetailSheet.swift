@@ -170,7 +170,7 @@ private struct BloomPanel<Panel: View>: ViewModifier {
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(Palette.ink)
                 .frame(width: 34, height: 34)
-                .background(Palette.surfaceSunken, in: Circle())
+                .glassCircle()
                 .frame(width: 44, height: 44)
         }
         .padding(8)
@@ -367,7 +367,7 @@ private struct ContactDetailContent: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.red)
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Color.red.opacity(0.1), in: Capsule())
+                        .glassCapsule(interactive: false)
                         .padding(.top, 8)
                 }
             }
@@ -397,7 +397,7 @@ private struct ContactDetailContent: View {
                 CachedFileImage(url: avatarURL, maxPixel: 84 * 3)
                     .frame(width: 84, height: 84)
                     .clipShape(Circle())
-                    .matchedTransitionSource(id: "hero-photo", in: photoZoom)
+                    .avatarZoomSource(id: "hero-photo", in: photoZoom, size: 84, shadow: true)
                     .onTapGesture { showPhoto = true }
                     .accessibilityElement()
                     .accessibilityLabel(Text("Profile photo"))
@@ -406,8 +406,8 @@ private struct ContactDetailContent: View {
                     .accessibilityAction { showPhoto = true }
             } else {
                 // AvatarView's quiet look, with initials sized for a hero.
-                Circle().fill(Palette.canvas)
-                    .overlay(Circle().fill(Palette.ink.opacity(0.08)))
+                Color.clear
+                    .glassCircle(interactive: false)
                     .overlay(Text(AvatarView.initials(for: live.displayName))
                         .font(.system(size: 30, weight: .semibold, design: .rounded))
                         .foregroundStyle(Palette.muted))
@@ -451,6 +451,9 @@ private struct ContactDetailContent: View {
             }
             .frame(maxWidth: .infinity)
         }
+        // Rendered together; a small spacing so the tiles don't melt into
+        // each other across the 12 pt gaps.
+        .glassGroup(spacing: 4)
     }
 
     private var messageLabel: some View {
@@ -459,10 +462,11 @@ private struct ContactDetailContent: View {
             Spacer()
             Text("Message").font(.headline)
         }
-        .foregroundStyle(Palette.onInk)
+        .foregroundStyle(Palette.ink)
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
-        .background(Palette.inkFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        // The one prominent action, like Change photo on your own profile.
+        .glassPill(cornerRadius: 24, interactive: true, tint: .glassProminent)
         .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
@@ -510,7 +514,7 @@ private struct ContactDetailContent: View {
         .foregroundStyle(Palette.ink)
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, minHeight: 49)
-        .hopCard(18)
+        .glassPill(cornerRadius: 18, interactive: true)
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
@@ -526,6 +530,8 @@ private struct ContactDetailContent: View {
                  value: isSaved ? live.addedAt.formatted(.dateTime.month(.abbreviated).year())
                                 : String(localized: "Not saved"))
         }
+        .fixedSize(horizontal: false, vertical: true)   // both tiles as tall as the taller
+        .glassGroup(spacing: 4)
     }
 
     private func fact(symbol: String, title: String, value: String) -> some View {
@@ -535,8 +541,8 @@ private struct ContactDetailContent: View {
             Text(value).font(.headline)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .hopCard(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .glassPill(cornerRadius: 20)
         .accessibilityElement(children: .combine)
     }
 
@@ -558,6 +564,7 @@ private struct ContactDetailContent: View {
                 dangerPill("Delete", symbol: "trash") { confirmDelete = true }
             }
         }
+        .glassGroup(spacing: 4)
         .padding(.top, 6)
     }
 
@@ -570,7 +577,8 @@ private struct ContactDetailContent: View {
                 .minimumScaleFactor(0.8)
                 .foregroundStyle(.red)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(Color.red.opacity(0.08), in: Capsule())
+                .glassCapsule()
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
