@@ -77,7 +77,7 @@ struct ContactTrustCard: View {
             actions
         }
         .padding(16)
-        .hopCard(24)
+        .glassPill(cornerRadius: 24)
         .overlay {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .stroke(Palette.warn.opacity(state == .keyChanged ? 0.5 : 0), lineWidth: 1)
@@ -528,10 +528,10 @@ private struct PillLook: ViewModifier {
     let prominent: Bool
     func body(content: Content) -> some View {
         content
-            .foregroundStyle(prominent ? Palette.onInk : Palette.ink)
-            .background {
-                if prominent { Capsule().fill(Palette.inkFill) } else { Capsule().fill(Palette.surfaceSunken) }
-            }
+            .foregroundStyle(Palette.ink)
+            // Glass like the contact sheet's tiles; the prominent pill gets
+            // the same grey wash as its Message tile.
+            .glassCapsule(tint: prominent ? .glassProminent : nil)
             .contentShape(Capsule())
     }
 }

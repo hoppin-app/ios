@@ -735,10 +735,17 @@ struct ChatListRow: View {
 
     @ViewBuilder
     private var avatar: some View {
+        let face = AvatarView(name: conversation.title,
+                              imageURL: conversation.avatarURL,
+                              size: 52)
+        // The photo itself is the zoom's source, round, without the presence
+        // dot, so the full-screen photo flies back into the circle.
         let picture = ZStack(alignment: .bottomTrailing) {
-            AvatarView(name: conversation.title,
-                       imageURL: conversation.avatarURL,
-                       size: 52)
+            if let avatarZoom, onTapAvatar != nil {
+                face.avatarZoomSource(id: conversation.id, in: avatarZoom, size: 52)
+            } else {
+                face
+            }
             if let presence {
                 PresenceDot(status: presence)
             }
@@ -746,13 +753,7 @@ struct ChatListRow: View {
         if let onTapAvatar {
             // Borderless, so only the avatar takes this tap and the rest of
             // the row still opens the chat.
-            Button(action: onTapAvatar) {
-                if let avatarZoom {
-                    picture.matchedTransitionSource(id: conversation.id, in: avatarZoom)
-                } else {
-                    picture
-                }
-            }
+            Button(action: onTapAvatar) { picture }
             .buttonStyle(.borderless)
         } else {
             picture
