@@ -14,9 +14,10 @@ import os
 
 // MARK: - New group
 
-/// Laid out like Add Contact: the big two-line name that fills in as you
-/// type, the people you picked stacked on the right and as pills you can
-/// remove, everyone in one card, and the black Create button within reach.
+/// Laid out like Add Contact and the profile: the big two-line name that
+/// fills in as you type, a glass group face (then the people you picked) on
+/// the right, picked people as glass pills you can remove, everyone in one
+/// glass card, and the prominent glass Create button within reach.
 struct NewGroupView: View {
 
     /// Called with the created group so the caller can open it.
@@ -35,6 +36,8 @@ struct NewGroupView: View {
     @State private var isCreating = false
     @State private var errorMessage: String?
     @FocusState private var nameFocused: Bool
+    @State private var revealed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Everyone you can add, sorted once per change to the contact list.
     @State private var candidates: [Contact] = []
 
@@ -62,7 +65,7 @@ struct NewGroupView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     hero(picked)
-                    nameCard
+                    nameCard.rise(1, revealed)
                     if !picked.isEmpty {
                         PickedMemberPills(picked: picked, selected: $selected)
                     }
@@ -78,7 +81,9 @@ struct NewGroupView: View {
                         .padding(.horizontal, 4)
                         .padding(.top, 8)
                         .accessibilityAddTraits(.isHeader)
+                        .rise(2, revealed)
                     MemberPickerCard(candidates: candidates, selected: $selected, limit: maxOthers)
+                        .rise(3, revealed)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
@@ -96,6 +101,11 @@ struct NewGroupView: View {
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .appBackground()
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            if reduceMotion { revealed = true; return }
+            try? await Task.sleep(for: .milliseconds(100))
+            withAnimation { revealed = true }
+        }
         .onReceive(store.$contacts) { contacts in
             let me = kad.myPhone
             candidates = contacts
@@ -124,6 +134,7 @@ struct NewGroupView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(trimmedName.isEmpty ? String(localized: "New group") : trimmedName))
             .accessibilityAddTraits(.isHeader)
+            .rise(0, revealed)
 
             Spacer(minLength: 0)
             groupFace(picked)
@@ -139,22 +150,24 @@ struct NewGroupView: View {
     @ViewBuilder
     private func groupFace(_ picked: [Contact]) -> some View {
         if picked.isEmpty {
-            Circle().fill(Palette.canvas)
-                .overlay(Circle().fill(Palette.ink.opacity(0.08)))
+            // The profile's quiet glass avatar.
+            Color.clear
+                .glassCircle(interactive: false)
                 .overlay(Image(systemName: "person.3.fill")
-                    .font(.system(size: 24))
+                    .font(.system(size: 26))
                     .foregroundStyle(Palette.muted))
-                .frame(width: 72, height: 72)
+                .frame(width: 84, height: 84)
                 .shadow(color: Palette.shadow, radius: 12, y: 6)
         } else {
             ZStack(alignment: .topLeading) {
                 ForEach(Array(picked.prefix(2).enumerated()), id: \.element.id) { index, contact in
-                    AvatarView(name: contact.displayName, imageURL: avatarURL(contact), size: 48)
+                    AvatarView(name: contact.displayName, imageURL: avatarURL(contact), size: 56)
                         .overlay(Circle().stroke(Palette.canvas, lineWidth: 3))
-                        .offset(x: CGFloat(index) * 24, y: CGFloat(index) * 24)
+                        .offset(x: CGFloat(index) * 28, y: CGFloat(index) * 28)
                 }
             }
-            .frame(width: 72, height: 72, alignment: .topLeading)
+            .frame(width: 84, height: 84, alignment: .topLeading)
+            .shadow(color: Palette.shadow, radius: 12, y: 6)
         }
     }
 
@@ -173,7 +186,7 @@ struct NewGroupView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .hopCard(20)
+        .glassPill(cornerRadius: 20)
         .contentShape(Rectangle())
         .onTapGesture { nameFocused = true }
     }
@@ -224,7 +237,7 @@ struct PickedMemberPills: View {
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: 32)
-                        .background(Palette.ink.opacity(0.08), in: Capsule())
+                        .glassCapsule()
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -232,6 +245,8 @@ struct PickedMemberPills: View {
                 }
             }
             .padding(.horizontal, 4)
+            .padding(.vertical, 2)   // room for the glass edge
+            .glassGroup(spacing: 4)
         }
         .scrollIndicators(.hidden)
     }
@@ -259,7 +274,7 @@ struct MemberPickerCard: View {
                 .foregroundStyle(Palette.muted)
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .hopCard(20)
+                .glassPill(cornerRadius: 20)
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(Array(candidates.enumerated()), id: \.element.id) { index, contact in
@@ -272,7 +287,7 @@ struct MemberPickerCard: View {
                     row(contact)
                 }
             }
-            .hopCard(20)
+            .glassPill(cornerRadius: 20)
         }
     }
 
@@ -331,7 +346,8 @@ struct MemberPickerCard: View {
     }
 }
 
-/// The black capsule at the bottom of the group screens.
+/// The prominent glass capsule at the bottom of the group screens, like
+/// Message on a contact's card.
 struct GroupActionButton: View {
 
     let title: String
@@ -343,15 +359,15 @@ struct GroupActionButton: View {
         Button(action: action) {
             Group {
                 if isWorking {
-                    ProgressView().tint(Palette.onInk)
+                    ProgressView().tint(Palette.ink)
                 } else {
                     Text(title)
                 }
             }
             .font(.headline)
-            .foregroundStyle(Palette.onInk)
+            .foregroundStyle(Palette.ink)
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background(Palette.inkFill, in: Capsule())
+            .glassCapsule(tint: .glassProminent)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
