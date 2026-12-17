@@ -7,16 +7,20 @@
 
 import WiFiAware
 
-/// TODO 1:    A top-level 'let' holding the service name
-///         It must match the key in Info.plist exactly
+let awareServiceName = "_hoppin-poc._udp"
 
 
+@available(iOS 26, *)
+extension WAPublishableService {
+    static var pocService: WAPublishableService {
+        allServices[awareServiceName]!
+    }
+}
 
-/// TODO 2:    An extension on WAPublishableService, available on iOS 26 only
-///         With a static computed property 'pocService' that returns
-///         the entry for your name from 'allService'
 
-
-/// TODO 3:    The same for WASubcribeableService
-
-
+@available(iOS 26, *)
+extension WASubscribableService {
+    static var pocService: WASubscribableService {
+        allServices[awareServiceName]!
+    }
+}
