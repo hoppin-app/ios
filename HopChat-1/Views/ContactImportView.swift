@@ -23,37 +23,74 @@ nonisolated struct ImportedContact: Identifiable, Hashable {
 
 // MARK: - Picker
 
-/// Thin wrapper around `CNContactPickerViewController`.
-/// `onPick` receives `nil` when the user cancels.
-struct ContactPickerView: UIViewControllerRepresentable {
+extension View {
+    /// Shows the system contact picker while `isPresented` is true.
+    /// `onPick` receives `nil` when the user cancels.
+    ///
+    /// The picker is presented by UIKit, not placed inside a SwiftUI sheet:
+    /// embedded in a sheet it ignores its delegate's selection and opens the
+    /// contact's card instead, so nothing can be imported.
+    func contactPicker(isPresented: Binding<Bool>,
+                       onPick: @escaping (ImportedContact?) -> Void) -> some View {
+        background(ContactPickerPresenter(isPresented: isPresented, onPick: onPick)
+                    .allowsHitTesting(false))
+    }
+}
 
+/// An invisible view controller that presents `CNContactPickerViewController`.
+private struct ContactPickerPresenter: UIViewControllerRepresentable {
+
+    @Binding var isPresented: Bool
     let onPick: (ImportedContact?) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIViewController(context: Context) -> CNContactPickerViewController {
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+
+    func updateUIViewController(_ host: UIViewController, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        guard isPresented, !coordinator.isShowing, host.presentedViewController == nil else { return }
+
         let picker = CNContactPickerViewController()
-        picker.delegate = context.coordinator
+        picker.delegate = coordinator
         // Only people we could actually message.
         picker.predicateForEnablingContact = NSPredicate(format: "phoneNumbers.@count > 0")
-        return picker
+        coordinator.isShowing = true
+        // Wait a turn so the host is in the window before presenting from it.
+        DispatchQueue.main.async {
+            guard host.view.window != nil else {
+                coordinator.isShowing = false
+                coordinator.parent?.isPresented = false
+                return
+            }
+            host.present(picker, animated: true)
+        }
     }
 
-    func updateUIViewController(_ controller: CNContactPickerViewController, context: Context) {}
-
     final class Coordinator: NSObject, CNContactPickerDelegate {
-        private let onPick: (ImportedContact?) -> Void
-        private var finished = false
+        var parent: ContactPickerPresenter?
+        var isShowing = false
 
-        init(onPick: @escaping (ImportedContact?) -> Void) {
-            self.onPick = onPick
+        /// Closes the picker, and reports back only once it is gone, so the
+        /// caller can present its next sheet straight away.
+        private func finish(_ picker: CNContactPickerViewController, with contact: ImportedContact?) {
+            guard isShowing else { return }
+            isShowing = false
+            let report = { [weak self] in
+                self?.parent?.isPresented = false
+                self?.parent?.onPick(contact)
+            }
+            if let presenter = picker.presentingViewController {
+                presenter.dismiss(animated: true, completion: report)
+            } else {
+                report()
+            }
         }
 
         nonisolated func contactPicker(_ picker: CNContactPickerViewController,
                                        didSelect contact: CNContact) {
             MainActor.assumeIsolated {
-                guard !finished else { return }
-                finished = true
                 var seen = Set<String>()
                 var numbers: [String] = []
                 for value in contact.phoneNumbers {
@@ -66,16 +103,12 @@ struct ContactPickerView: UIViewControllerRepresentable {
                 }
                 let name = CNContactFormatter.string(from: contact, style: .fullName) ?? ""
                 Log.ui.debug("contact picker returned \(numbers.count, privacy: .public) number(s)")
-                onPick(ImportedContact(name: name, numbers: numbers))
+                finish(picker, with: ImportedContact(name: name, numbers: numbers))
             }
         }
 
         nonisolated func contactPickerDidCancel(_ picker: CNContactPickerViewController) {
-            MainActor.assumeIsolated {
-                guard !finished else { return }
-                finished = true
-                onPick(nil)
-            }
+            MainActor.assumeIsolated { finish(picker, with: nil) }
         }
     }
 }
