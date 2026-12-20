@@ -50,6 +50,8 @@ struct SettingsAwareDevView: View {
                     device in Text(device.pairingInfo?.pairingName ?? device.name ?? "Unknown")
                 }
             }
+
+            AwareTestSection()
         }
         .navigationTitle("Wi-Fi Aware (dev)")
         .task {
@@ -64,6 +66,60 @@ struct SettingsAwareDevView: View {
     }
 }
 
+
+@available(iOS 26, *)
+struct AwareTestSection: View {
+    @State private var link = AwareLink()
+    @State private var draft = ""
+
+    var body: some View {
+        Section {
+            switch link.status {
+            case .idle:
+                Toggle(isOn: $link.realtime) {
+                    Text("Realtime")
+                    Text("Faster replies, more battery")
+                }
+                Button("Listen (phone A)") { link.listen() }
+                Button("Connect (phone B)") { link.connect() }
+            case .waiting, .reconnecting:
+                HStack {
+                    ProgressView()
+                    Text(link.status == .waiting ? "Waiting…" : "Reconnecting…")
+                }
+                Button("Stop", role: .cancel) { link.stop() }
+            case .connected(let name):
+                Label("Connected to \(name)", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                HStack {
+                    TextField("Message", text: $draft)
+                        .onSubmit { link.send(draft); draft = "" }
+                    Button("Send") { link.send(draft); draft = "" }
+                        .disabled(draft.isEmpty)
+                }
+                HStack {
+                    Text("Speed test")
+                    Spacer()
+                    Button("1 MB") { link.sendBlob(megabytes: 1) }
+                    Button("5 MB") { link.sendBlob(megabytes: 5) }
+                }
+                .buttonStyle(.borderless)
+                Button("Disconnect", role: .destructive) { link.stop() }
+            case .failed(let reason):
+                Label(reason, systemImage: "xmark.octagon.fill")
+                    .foregroundStyle(.red)
+                Button("Reset") { link.stop() }
+            }
+            ForEach(Array(link.log.enumerated().reversed()), id: \.offset) { _, line in
+                Text(line).font(.footnote.monospaced())
+            }
+        } header: {
+            Text("Test link")
+        } footer: {
+            Text("Only Wi-Fi Aware: nothing here goes through the server, Wi-Fi or Bluetooth. Newest log line first.")
+        }
+    }
+}
 
 #endif
 
