@@ -44,7 +44,7 @@ struct SettingsDeveloperView: View {
                         NavigationLink{
                             SettingsAwareDevView()
                         } label: {
-                            Label("Wi-Fi Aware (dev)", systemImage: "wi-fi")
+                            Label("Wi-Fi Aware (dev)", systemImage: "wifi")
                         }
                     }header: {
                         Text("Wi-fi Aware (NAN)")
