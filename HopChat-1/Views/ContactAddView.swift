@@ -16,8 +16,9 @@ nonisolated struct ContactPrefill: Identifiable, Hashable {
 }
 
 /// Laid out like a contact's own card (`ContactDetailSheet`): the big
-/// two-line name with a live avatar on the right, the number in a card,
-/// quick ways to fill it in, and the black Add button within thumb reach.
+/// two-line name with a live glass avatar on the right, the number in a
+/// glass card, quick ways to fill it in, and the prominent glass Add button
+/// within thumb reach. The blocks rise in turn, like the profile's.
 struct ContactAddView: View {
 
     var prefill: ContactPrefill? = nil
@@ -33,6 +34,8 @@ struct ContactAddView: View {
     @State private var addedName: String?
     @State private var showPicker = false
     @State private var pickedContact: ImportedContact?
+    @State private var revealed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focus: Field?
 
     private enum Field { case phone, name }
@@ -55,13 +58,16 @@ struct ContactAddView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     hero
-                    phoneCard
-                    nameCard
-                    if notOnhoppin {
-                        inviteCard
-                    } else {
-                        quickFill
+                    phoneCard.rise(1, revealed)
+                    nameCard.rise(2, revealed)
+                    Group {
+                        if notOnhoppin {
+                            inviteCard
+                        } else {
+                            quickFill
+                        }
                     }
+                    .rise(3, revealed)
                     if let errorMessage {
                         Text(errorMessage)
                             .font(.footnote)
@@ -73,6 +79,7 @@ struct ContactAddView: View {
                         .foregroundStyle(Palette.muted)
                         .padding(.horizontal, 4)
                         .padding(.top, 4)
+                        .rise(4, revealed)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
@@ -108,6 +115,10 @@ struct ContactAddView: View {
                 }
             }
             .task {
+                if reduceMotion { revealed = true } else {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    withAnimation { revealed = true }
+                }
                 guard prefill == nil else {return }
                 try? await Task.sleep(for: .milliseconds(250))
                 focus = .phone
@@ -170,22 +181,24 @@ struct ContactAddView: View {
                 }
             }
             .accessibilityHidden(true)
+            .rise(0, revealed)
             Spacer(minLength: 0)
-            // Fills in with their initials as you type the name.
-            Circle().fill(Palette.canvas)
-                .overlay(Circle().fill(Palette.ink.opacity(0.08)))
+            // The profile's quiet glass avatar; fills in with their
+            // initials as you type the name.
+            Color.clear
+                .glassCircle(interactive: false)
                 .overlay {
                     if trimmedName.isEmpty {
                         Image(systemName: "person.fill")
-                            .font(.system(size: 30))
+                            .font(.system(size: 32))
                             .foregroundStyle(Palette.muted)
                     } else {
                         Text(AvatarView.initials(for: trimmedName))
-                            .font(.system(size: 26, weight: .semibold, design: .rounded))
+                            .font(.system(size: 30, weight: .semibold, design: .rounded))
                             .foregroundStyle(Palette.muted)
                     }
                 }
-                .frame(width: 72, height: 72)
+                .frame(width: 84, height: 84)
                 .shadow(color: Palette.shadow, radius: 12, y: 6)
                 .accessibilityHidden(true)
         }
@@ -212,7 +225,7 @@ struct ContactAddView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .hopCard(20)
+            .glassPill(cornerRadius: 20)
             .contentShape(Rectangle())
             .onTapGesture { focus = .phone }
 
@@ -251,7 +264,7 @@ struct ContactAddView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .hopCard(20)
+        .glassPill(cornerRadius: 20)
         .contentShape(Rectangle())
         .onTapGesture { focus = .name }
     }
@@ -277,7 +290,7 @@ struct ContactAddView: View {
         .foregroundStyle(Palette.ink)
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, minHeight: 49)
-        .hopCard(18)
+        .glassPill(cornerRadius: 18, interactive: true)
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
@@ -293,15 +306,16 @@ struct ContactAddView: View {
             ShareLink(item: AppConfig.inviteURL) {
                 Label("Invite them", systemImage: "square.and.arrow.up")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Palette.onInk)
+                    .foregroundStyle(Palette.ink)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Palette.inkFill, in: Capsule())
+                    .glassCapsule(tint: .glassProminent)
+                    .contentShape(Capsule())
             }
             .padding(.top, 4)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .hopCard(24)
+        .glassPill(cornerRadius: 24)
         .padding(.top, 4)
     }
 
@@ -313,15 +327,16 @@ struct ContactAddView: View {
         } label: {
             Group {
                 if isAdding {
-                    ProgressView().tint(Palette.onInk)
+                    ProgressView().tint(Palette.ink)
                 } else {
                     Text(notOnhoppin ? "Try Again" : "Add Contact")
                 }
             }
             .font(.headline)
-            .foregroundStyle(Palette.onInk)
+            .foregroundStyle(Palette.ink)
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background(Palette.inkFill, in: Capsule())
+            // The screen's one prominent action, like Message on a contact.
+            .glassCapsule(tint: .glassProminent)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
