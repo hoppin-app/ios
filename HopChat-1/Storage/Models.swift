@@ -135,12 +135,15 @@ nonisolated enum MessageRoute: String, Codable, Sendable {
     case relay
     /// Hop by hop over the Bluetooth mesh, with no internet at all.
     case mesh
+    /// Straight to a paired iPhone over Wi-Fi Aware (iOS 26+).
+    case nearby
 
     /// Which route is the notable one when a message used more than one — a
     /// group fan-out that went partly direct, or a mesh copy the relay later
     /// carried as well. Higher wins; a message's route never downgrades.
     var precedence: Int {
         switch self {
+        case .nearby: return 4
         case .direct: return 3
         case .mesh:   return 2
         case .relay:  return 1

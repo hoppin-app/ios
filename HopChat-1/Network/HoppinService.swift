@@ -213,6 +213,13 @@ final class KademliaService: ObservableObject {
 
     private var routing: RoutingTable
     private var lanNode: LANNode?
+    /// The Wi-Fi Aware road (iOS 26+), typed `AnyObject` so this class still
+    /// builds for iOS 18. Read it through `aware`.
+    private var awareStorage: AnyObject?
+    /// Peers whose chat is on screen: their Wi-Fi Aware link is kept up.
+    private var nearbyOpenChats: Set<String> = []
+    /// Contacts with a paired iPhone, for the contact card.
+    @Published private(set) var nearbyPairedPhones: Set<String> = []
     private var bonjour: BonjourDiscovery?
     private let replayCache = ReplayCache(ttl: 600)
 
@@ -332,6 +339,7 @@ final class KademliaService: ObservableObject {
         connectionState = .connecting
 
         startLAN()
+        startAware()
         startPathMonitor()
 
         relayTask = Task { [weak self] in await self?.relayLoop() }
@@ -359,6 +367,7 @@ final class KademliaService: ObservableObject {
         pendingReceipts.removeAll()
 
         stopLAN()
+        stopAware()
         mesh?.stop()
         routing.removeAll()
         directCandidates.removeAll()
@@ -745,6 +754,12 @@ final class KademliaService: ObservableObject {
         } catch {
             Log.crypto.error("Seal failed: \(String(describing: error), privacy: .public)")
             return nil
+        }
+
+        // 0. A paired iPhone with a live Wi-Fi Aware link: the fastest road,
+        //    and it needs no network. Same signed wire message as the LAN.
+        if #available(iOS 26, *), await sendOverAware(envelope, to: phone) {
+            return .nearby
         }
 
         // 1. Authenticated LAN peer — direct, no server involved.
@@ -1142,7 +1157,8 @@ final class KademliaService: ObservableObject {
     @discardableResult
     func processIncoming(_ envelope: Envelope,
                          viaLAN: Bool = false,
-                         viaMesh: Bool = false) async -> IngestOutcome {
+                         viaMesh: Bool = false,
+                         viaAware: Bool = false) async -> IngestOutcome {
         // 1. Sender certificate valid and bound to the claimed phone.
         guard let senderCert = IdentityCertificate.decode(envelope.senderCertificate),
               senderCert.isValid(serverKeyBase64: server.serverKeyBase64, now: now),
@@ -1222,7 +1238,7 @@ final class KademliaService: ObservableObject {
         lastHeardFrom[sender] = now
         updatePresence()
 
-        let route: MessageRoute = viaLAN ? .direct : (viaMesh ? .mesh : .relay)
+        let route: MessageRoute = viaAware ? .nearby : (viaLAN ? .direct : (viaMesh ? .mesh : .relay))
         let outcome = await apply(payload, from: sender, envelopeID: envelope.id,
                                   viaLAN: viaLAN, route: route)
         // Mark seen only once we're actually done with it: a deferred envelope
@@ -2102,6 +2118,139 @@ final class KademliaService: ObservableObject {
         isRegistered = false
     }
 
+    // MARK: - Wi-Fi Aware (iOS 26+)
+
+    @available(iOS 26, *)
+    private var aware: AwareRoute? { awareStorage as? AwareRoute }
+
+    /// Wi-Fi Aware device ID → the contact whose signed hello came over it.
+    private var nearbyDevices: [String: String] {
+        UserDefaults.standard.dictionary(forKey: AppConfig.Keys.nearbyDevices) as? [String: String] ?? [:]
+    }
+
+    private func rememberNearby(device: UInt64, phone: String) {
+        var devices = nearbyDevices
+        devices[String(device)] = phone
+        UserDefaults.standard.set(devices, forKey: AppConfig.Keys.nearbyDevices)
+        nearbyPairedPhones = Set(devices.values)
+    }
+
+    private func nearbyDeviceIDs(for phone: String) -> [UInt64] {
+        nearbyDevices.compactMap { $0.value == phone ? UInt64($0.key) : nil }
+    }
+
+    private func startAware() {
+        nearbyPairedPhones = Set(nearbyDevices.values)
+        guard #available(iOS 26, *) else { return }
+        guard AwareRoute.isSupported, awareStorage == nil else { return }
+        let route = AwareRoute()
+        route.onLinkOpened = { [weak self] link in
+            Task { await self?.sayAwareHello(on: link) }
+        }
+        route.onRequest = { [weak self] message, link in
+            await self?.handleAware(message, on: link)
+        }
+        route.start()
+        awareStorage = route
+        for phone in nearbyOpenChats { dialNearby(phone) }
+    }
+
+    private func stopAware() {
+        guard #available(iOS 26, *) else { return }
+        aware?.stop()
+        awareStorage = nil
+    }
+
+    /// A chat with `phone` came on screen: keep a link to their iPhone, if
+    /// it's paired, until the chat closes.
+    func nearbyChatOpened(_ phone: String) {
+        nearbyOpenChats.insert(phone)
+        dialNearby(phone)
+    }
+
+    func nearbyChatClosed(_ phone: String) {
+        nearbyOpenChats.remove(phone)
+        guard #available(iOS 26, *), let aware else { return }
+        for device in nearbyDeviceIDs(for: phone) { aware.hangUp(device) }
+    }
+
+    /// The pairing sheet on `phone`'s card just paired `device`. Only a guess
+    /// until their signed hello confirms it, so say hello right away.
+    func nearbyPaired(device: UInt64, phone: String) {
+        rememberNearby(device: device, phone: phone)
+        guard #available(iOS 26, *), let aware else { return }
+        aware.dial(device)
+    }
+
+    private func dialNearby(_ phone: String) {
+        guard #available(iOS 26, *), let aware else { return }
+        for device in nearbyDeviceIDs(for: phone) { aware.dial(device) }
+    }
+
+    /// A link opened (either side): find out whose phone it reaches.
+    @available(iOS 26, *)
+    private func sayAwareHello(on link: AwareRoute.LinkID) async {
+        guard isRegistered, crypto.isReady, let aware else { return }
+        let hello = signedHello()
+        guard let reply = await aware.request(hello, on: link),
+              reply.wireType == .hello,
+              let certificate = KademliaService.verifyInbound(reply,
+                                                              serverKeyBase64: server.serverKeyBase64,
+                                                              replay: replayCache) else { return }
+        bindAware(link, to: certificate)
+    }
+
+    /// Ties `link` to the phone whose signed hello came over it. The pairing
+    /// only says two iPhones may talk; who is on the other end is this.
+    @available(iOS 26, *)
+    private func bindAware(_ link: AwareRoute.LinkID, to certificate: IdentityCertificate) {
+        let phone = certificate.phone
+        guard let aware, phone != myPhone, !store.isBlocked(phone),
+              applyTrust(certificate, for: phone) != nil else { return }
+        aware.bind(link, to: phone)
+        lastHeardFrom[phone] = now
+        if let device = aware.device(of: link) {
+            rememberNearby(device: device, phone: phone)
+            // Dialled only to say hello after pairing: hang up unless chatting.
+            if !nearbyOpenChats.contains(phone) { aware.hangUp(device) }
+        }
+        Log.net.debug("Wi-Fi Aware link verified")
+    }
+
+    /// A request on a Wi-Fi Aware link: verified exactly like a LAN one.
+    @available(iOS 26, *)
+    private func handleAware(_ message: WireMessage, on link: AwareRoute.LinkID) async -> WireMessage? {
+        guard isRegistered,
+              let certificate = KademliaService.verifyInbound(message,
+                                                              serverKeyBase64: server.serverKeyBase64,
+                                                              replay: replayCache) else { return nil }
+        if message.wireType == .hello {
+            bindAware(link, to: certificate)
+            return signedHello(txID: message.txID)
+        }
+        // Anything else only from the phone this link proved to reach.
+        guard aware?.phone(of: link) == certificate.phone else { return nil }
+        return await handleVerifiedLAN(message, certificate: certificate, sourceIP: "", viaAware: true)
+    }
+
+    /// Delivers a sealed envelope over a verified link to `phone`, if any.
+    @available(iOS 26, *)
+    private func sendOverAware(_ envelope: Envelope, to phone: String) async -> Bool {
+        guard let aware, let link = aware.link(to: phone) else { return false }
+        var wire = WireMessage(type: .directEnvelope,
+                               senderPhone: myPhone,
+                               senderPort: lanPort,
+                               certificate: crypto.certificate?.encodedJSON(),
+                               recipientPhone: phone,
+                               envelope: envelope)
+        wire.signature = crypto.sign(wire.signedFields)
+        guard let reply = await aware.request(wire, on: link),
+              isAuthenticLANReply(reply, from: phone, txID: wire.txID),
+              reply.wireType == .directAck else { return false }
+        lastHeardFrom[phone] = now
+        return true
+    }
+
     // MARK: - LAN
 
     private func startLAN() {
@@ -2196,7 +2345,8 @@ final class KademliaService: ObservableObject {
     /// record; `senderPort` is trusted only because it is inside the signature.
     private func handleVerifiedLAN(_ message: WireMessage,
                                    certificate: IdentityCertificate,
-                                   sourceIP: String) async -> WireMessage? {
+                                   sourceIP: String,
+                                   viaAware: Bool = false) async -> WireMessage? {
         let sender = certificate.phone
         guard sender != myPhone else { return nil }
         guard !store.isBlocked(sender) else { return nil }
@@ -2225,7 +2375,7 @@ final class KademliaService: ObservableObject {
                   envelope.senderPhone == sender,
                   message.recipientPhone == myPhone else { return nil }
             touchPeer(sender)
-            let outcome = await processIncoming(envelope, viaLAN: true)
+            let outcome = await processIncoming(envelope, viaLAN: true, viaAware: viaAware)
             // No ack on a transient failure — the peer must keep it and retry
             // rather than consider it delivered.
             guard outcome != .retryLater else { return nil }

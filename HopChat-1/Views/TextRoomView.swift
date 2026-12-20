@@ -349,8 +349,11 @@ struct TextRoomView: View {
             NotificationService.shared.activeConversationID = conversationID
             kad.markRead(conversationID: conversationID)
             Task { await kad.translateMissing(in: conversationID) }
+            // Keeps a Wi-Fi Aware link to their iPhone, if it's paired.
+            if !isGroup { kad.nearbyChatOpened(conversationID) }
         }
         .onDisappear {
+            if !isGroup { kad.nearbyChatClosed(conversationID) }
             if NotificationService.shared.activeConversationID == conversationID {
                 NotificationService.shared.activeConversationID = nil
             }
