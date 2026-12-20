@@ -276,6 +276,8 @@ struct TextRoomView: View {
         .modifier(BottomBar {
             VStack(spacing: 8) {
                 banners
+                    .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
                 ChatComposer(isSendBlocked: isSendBlocked,
                              blockedReason: blockedReason,
                              placeholder: String(localized: "Message"),
@@ -847,11 +849,7 @@ struct TextRoomView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .padding(.horizontal, 16)
-        } /*else if group?.isActive == false {
-            inlineNote(icon: "rectangle.portrait.and.arrow.right",
-                       text: String(localized: "You left this group."),
-                       tint: .secondary)
-        }*/ else if !isEncryptionReady {
+        } else if !isEncryptionReady {
             inlineNote(icon: "lock.trianglebadge.exclamationmark",
                        text: String(localized: "Can't encrypt yet: verifying \(title)'s keys."),
                        tint: Palette.warn)
@@ -914,7 +912,7 @@ struct TextRoomView: View {
         .padding(.vertical, 8)
         .glassPill()
         .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .combine)
     }
 
