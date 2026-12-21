@@ -39,7 +39,17 @@ struct SettingsDeveloperView: View {
                 } footer: {
                     Text("Phase 2 bring-up: start the radio on two phones and check the counters.")
                 }
-
+                if #available(iOS 26, *){
+                    Section{
+                        NavigationLink{
+                            SettingsAwareDevView()
+                        } label: {
+                            Label("Wi-Fi Aware (dev)", systemImage: "wifi")
+                        }
+                    }header: {
+                        Text("Wi-fi Aware (NAN)")
+                    }
+                }
                 Section {
                     TextField("Host or IP", text: $serverHost)
                         .textInputAutocapitalization(.never)

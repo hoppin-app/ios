@@ -205,18 +205,14 @@ struct PeopleView: View {
             .sheet(isPresented: $showAddByNumber) {
                 ContactAddView(prefill: prefill)
             }
-            .sheet(isPresented: $showImportPicker) {
-                ContactPickerView { picked in
-                    showImportPicker = false
-                    guard let picked else { return }
-                    if picked.numbers.count == 1 {
-                        prefill = ContactPrefill(phone: picked.numbers[0], name: picked.name)
-                        showAddByNumber = true
-                    } else if picked.numbers.count > 1 {
-                        importedContact = picked
-                    }
+            .contactPicker(isPresented: $showImportPicker) { picked in
+                guard let picked else { return }
+                if picked.numbers.count == 1 {
+                    prefill = ContactPrefill(phone: picked.numbers[0], name: picked.name)
+                    showAddByNumber = true
+                } else if picked.numbers.count > 1 {
+                    importedContact = picked
                 }
-                .ignoresSafeArea()
             }
             .sheet(item: $importedContact) { picked in
                 ContactNumberChooser(contact: picked) { number in

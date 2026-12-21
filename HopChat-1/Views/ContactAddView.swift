@@ -86,7 +86,15 @@ struct ContactAddView: View {
                 .compositingGroup()
             }
             .scrollIndicators(.hidden)
+            // The form is shorter than the screen: let it bounce anyway, so a
+            // pull down always drags the keyboard away (the number pad has no
+            // return key).
+            .scrollBounceBehavior(.always)
             .scrollDismissesKeyboard(.interactively)
+            // At the top of a sheet a pull down closes the sheet first. While
+            // typing, it should put the keyboard away instead; once it's gone,
+            // the same pull closes the sheet as usual.
+            .interactiveDismissDisabled(focus != nil)
 
                 // Below the content, not floating over it, and pinned to the
                 // bottom of the page: the keyboard covers it rather than
@@ -99,13 +107,6 @@ struct ContactAddView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
-                }
-                // The number pad has no return key, and the Add button sits
-                // under the keyboard, so give a way to put it away.
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { focus = nil }
-                        .fontWeight(.semibold)
                 }
             }
             .onAppear {
@@ -129,17 +130,13 @@ struct ContactAddView: View {
                 notOnhoppin = false
                 errorMessage = nil
             }
-            .sheet(isPresented: $showPicker) {
-                ContactPickerView { picked in
-                    showPicker = false
-                    guard let picked else { return }
-                    if picked.numbers.count == 1 {
-                        fill(phone: picked.numbers[0], name: picked.name)
-                    } else if picked.numbers.count > 1 {
-                        pickedContact = picked
-                    }
+            .contactPicker(isPresented: $showPicker) { picked in
+                guard let picked else { return }
+                if picked.numbers.count == 1 {
+                    fill(phone: picked.numbers[0], name: picked.name)
+                } else if picked.numbers.count > 1 {
+                    pickedContact = picked
                 }
-                .ignoresSafeArea()
             }
             .sheet(item: $pickedContact) { picked in
                 ContactNumberChooser(contact: picked) { number in

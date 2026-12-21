@@ -126,6 +126,10 @@ struct RouteIcon: View {
             Image(systemName: "dot.radiowaves.left.and.right")
                 .foregroundStyle(Color.accentColor)
                 .accessibilityLabel(Text("Sent directly"))
+        case .nearby:
+            Image(systemName: "wifi")
+                .foregroundStyle(Color.accentColor)
+                .accessibilityLabel(Text("Sent nearby over Wi-Fi Aware"))
         case .mesh:
             Image(systemName: "point.3.connected.trianglepath.dotted")
                 .foregroundStyle(Color.accentColor)
@@ -573,6 +577,7 @@ struct ChatMessageBubble: View {
                          : statusDescription(message.status))
         }
         if message.route == .direct { parts.append(String(localized: "Sent directly")) }
+        if message.route == .nearby { parts.append(String(localized: "Sent nearby over Wi-Fi Aware")) }
         return parts.joined(separator: ", ")
     }
 

@@ -209,6 +209,7 @@ private struct ContactDetailContent: View {
     @State private var confirmDelete = false
     @State private var confirmBlock = false
     @State private var showReport = false
+    @State private var showNearbyPairing = false
     @State private var showAddContact = false
     @State private var addContactName = ""
     @State private var addingContact = false
@@ -250,6 +251,7 @@ private struct ContactDetailContent: View {
                 actions.rise(1, revealed)
                 ContactTrustCard(contact: live).rise(2, revealed)
                 facts.rise(3, revealed)
+                nearby.rise(3, revealed)
                 dangerZone.rise(4, revealed)
             }
             .padding(.horizontal, 16)
@@ -278,6 +280,9 @@ private struct ContactDetailContent: View {
             }
         }
         .sheet(isPresented: $showReport) { ReportView(contact: live) }
+        .sheet(isPresented: $showNearbyPairing) {
+            if #available(iOS 26, *) { NearbyPairingSheet(contact: live) }
+        }
         .alert("Add as Contact", isPresented: $showAddContact) {
             TextField("Name", text: $addContactName)
             Button("Save") { Task { await addAsContact() } }
@@ -532,6 +537,40 @@ private struct ContactDetailContent: View {
         }
         .fixedSize(horizontal: false, vertical: true)   // both tiles as tall as the taller
         .glassGroup(spacing: 4)
+    }
+
+    /// Wi-Fi Aware pairing, on iPhones that have it (iOS 26+).
+    @ViewBuilder
+    private var nearby: some View {
+        if #available(iOS 26, *) {
+            if AwareRoute.isSupported, isSaved, !live.isBlocked {
+                let paired = kad.nearbyPairedPhones.contains(live.phone)
+                Button { showNearbyPairing = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "wifi")
+                            .foregroundStyle(Palette.ink)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(paired ? "Paired for nearby sending" : "Pair for nearby sending")
+                                .font(.headline)
+                            Text(paired ? "Straight phone to phone when you're close"
+                                        : "Faster when you're close, even with no internet")
+                                .font(.caption)
+                                .foregroundStyle(Palette.muted)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .foregroundStyle(Palette.muted)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glassPill(cornerRadius: 20)
+                    .contentShape(RoundedRectangle(cornerRadius: 20))
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     private func fact(symbol: String, title: String, value: String) -> some View {
