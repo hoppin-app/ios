@@ -61,6 +61,7 @@ struct TextRoomView: View {
     @State private var memberCard: Contact?
     @State private var showSaveContact = false
     @State private var canAskForContacts = PhoneBook.canAsk
+    @State private var canReadContacts = PhoneBook.canRead
     @State private var contactName = ""
     @State private var saveContactError: String?
     @State private var voiceSendError: String?
@@ -882,7 +883,7 @@ struct TextRoomView: View {
         }
         if let contact, !contact.isSaved, messages.contains(where: { !$0.isFromMe }) {
             Button {
-                contactName = contact.profileName ?? ""
+                contactName = contact.phoneBookName ?? contact.profileName ?? ""
                 showSaveContact = true
             } label: {
                 Label("Save Contact", systemImage: "person.crop.circle.badge.plus")
@@ -898,7 +899,7 @@ struct TextRoomView: View {
             .padding(.horizontal, 16)
             .disabled(savingContact)
             
-            if canAskForContacts {
+            if canAskForContacts || canReadContacts {
                 Button {
                     Task { await findInPhoneBook(contact.phone) }
                 } label: {
@@ -919,10 +920,16 @@ struct TextRoomView: View {
     
     private func findInPhoneBook(_ phone: String) async {
         let allowed = await PhoneBook.ask()
+        
         canAskForContacts = PhoneBook.canAsk
+        canReadContacts = PhoneBook.canRead
+        
         guard allowed else { return }
         let name = await Task.detached { PhoneBook.name(for: phone)}.value
         store.setPhoneBookName(phone: phone, name: name)
+        
+        contactName = name ?? contact?.profileName ?? ""
+        showSaveContact = true
     }
 
     /// One of ours is a photo that has not gone anywhere yet.

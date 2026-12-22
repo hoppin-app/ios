@@ -1383,8 +1383,12 @@ final class KademliaService: ObservableObject {
         // Notification.
         // Group chats are titled with the group's name and show the sender
         // underneath, so they can't be mistaken for a private message.
-        let senderName = store.contact(for: sender)?.name ?? sender
-        let preview = kind == .image ? String(localized: "Photo") : body
+        let senderName = store.contact(for: sender)?.displayName ?? sender
+        let preview = switch kind {
+        case .image : String(localized: "Photo")
+        case .audio : String(localized: "Voice message")
+        case .text, .system: body
+        }
         if let groupID = ConversationStore.groupID(from: conversationID) {
             let groupName = store.group(id: groupID)?.name ?? ""
             NotificationService.shared.postIncoming(
