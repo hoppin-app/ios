@@ -85,53 +85,42 @@ struct MessageStatusIcon: View {
     var body: some View {
         switch status {
         case .pending:
-            Image(systemName: "clock")
+            Image(systemName: "circle.dotted")
                 .foregroundStyle(Color(.tertiaryLabel))
         case .sent:
-            Image(systemName: "checkmark")
+            Image(systemName: "checkmark.circle")
                 .foregroundStyle(Color(.tertiaryLabel))
         case .delivered:
-            DoubleCheck().foregroundStyle(Color(.tertiaryLabel))
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(.tertiaryLabel))
         case .read:
-            // Read is the one tick state in colour: system blue, so it
-            // stands out from grey "delivered" at a glance.
-            DoubleCheck().foregroundStyle(Color(.systemBlue))
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(.systemBlue))
         case .failed:
-            Image(systemName: "exclamationmark.triangle.fill")
+            Image(systemName: "exclamationmark.circle.fill")
                 .foregroundStyle(Palette.warn)
         }
     }
 }
 
-/// SF Symbols has no double checkmark, so two are overlapped by hand.
-private struct DoubleCheck: View {
-    var body: some View {
-        ZStack(alignment: .leading) {
-            Image(systemName: "checkmark")
-            Image(systemName: "checkmark").offset(x: 5)
-        }
-        .padding(.trailing, 5)
-    }
+enum RouteSymbol {
+    static let localNetwork: String = "wifi"
+    static let nearby = "antenna.radiowaves.left.and.right"
+    static let mesh = "point.3.filled.connected.trianglepath.dotted"
 }
-
-/// Marks a message that avoided the server: radio waves for phone-to-phone
-/// over the local network, a dotted path for a message that hopped over
-/// Bluetooth. A relayed message shows nothing — that is the ordinary case.
 struct RouteIcon: View {
     let route: MessageRoute?
 
     var body: some View {
         switch route {
         case .direct:
-            Image(systemName: "dot.radiowaves.left.and.right")
+            Image(systemName: RouteSymbol.localNetwork)
                 .foregroundStyle(Color.accentColor)
                 .accessibilityLabel(Text("Sent directly"))
         case .nearby:
-            Image(systemName: "wifi")
+            Image(systemName: RouteSymbol.nearby)
                 .foregroundStyle(Color.accentColor)
                 .accessibilityLabel(Text("Sent nearby over Wi-Fi Aware"))
         case .mesh:
-            Image(systemName: "point.3.connected.trianglepath.dotted")
+            Image(systemName: RouteSymbol.mesh)
                 .foregroundStyle(Color.accentColor)
                 .accessibilityLabel(Text("Sent over Bluetooth"))
         case .relay, nil:

@@ -596,7 +596,7 @@ private struct ContactDetailContent: View {
                 let paired = kad.nearbyPairedPhones.contains(live.phone)
                 Button { showNearbyPairing = true } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "wifi")
+                        Image(systemName: RouteSymbol.nearby)
                             .foregroundStyle(Palette.ink)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {

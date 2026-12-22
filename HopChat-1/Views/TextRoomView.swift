@@ -854,11 +854,11 @@ struct TextRoomView: View {
                        tint: Palette.warn)
         } else if kad.connectionState != .online {
             if allParticipantsNearby {
-                inlineNote(icon: "dot.radiowaves.left.and.right",
+                inlineNote(icon: RouteSymbol.localNetwork,
                            text: String(localized: "Sending directly (P2P)."),
                            tint: .secondary)
             } else if anyParticipantNearby {
-                inlineNote(icon: "wifi.exclamationmark",
+                inlineNote(icon: "network.slash",
                            text: String(localized: "No internet: nearby members get messages now, the rest when you're back online."),
                            tint: .secondary)
             } else if hasPendingMedia {
@@ -868,7 +868,7 @@ struct TextRoomView: View {
                            text: String(localized: "Photos and voice messages need Wi-Fi or mobile data. They'll send when you're back online."),
                            tint: .secondary)
             } else {
-                inlineNote(icon: "wifi.slash",
+                inlineNote(icon: "network.slash",
                            text: String(localized: "Messages will send when you're back online."),
                            tint: .secondary)
             }

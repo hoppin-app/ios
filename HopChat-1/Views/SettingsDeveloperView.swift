@@ -32,7 +32,7 @@ struct SettingsDeveloperView: View {
                     NavigationLink {
                         SettingsMeshDevView()
                     } label: {
-                        Label("Mesh (dev)", systemImage: "dot.radiowaves.left.and.right")
+                        Label("Mesh (dev)", systemImage: RouteSymbol.mesh)
                     }
                 } header: {
                     Text("Bluetooth mesh")
@@ -44,7 +44,7 @@ struct SettingsDeveloperView: View {
                         NavigationLink{
                             SettingsAwareDevView()
                         } label: {
-                            Label("Wi-Fi Aware (dev)", systemImage: "wifi")
+                            Label("Wi-Fi Aware (dev)", systemImage: RouteSymbol.nearby)
                         }
                     }header: {
                         Text("Wi-fi Aware (NAN)")
