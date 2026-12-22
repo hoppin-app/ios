@@ -99,7 +99,7 @@ final class MeshNode: ObservableObject, MeshDelivering {
             router.receive(data, from: linkID)
             stats = router.stats
         }
-        transport.onUnavailable = { [weak self] state in
+        transport.onStateChange = { [weak self] state in
             self?.bluetoothState = state
         }
     }
@@ -125,6 +125,7 @@ final class MeshNode: ObservableObject, MeshDelivering {
         sweepTask?.cancel(); sweepTask = nil
         transport.stop()
         linkCount = 0
+        if bluetoothState == .poweredOff { bluetoothState = .unknown }
     }
 
     // MARK: - Sending

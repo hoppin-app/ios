@@ -300,12 +300,13 @@ struct ChatMessageBubble: View {
                     }
                 }
 
-                VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
+                VStack(alignment: isMine ? .trailing : .leading, spacing: 0) {
                     if let senderName, !isMine {
                         Text(senderName)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.accentColor)
                             .padding(.horizontal, 6)
+                            .padding(.bottom, 4)
                     }
 
                     VStack(alignment: .leading, spacing: 0) {

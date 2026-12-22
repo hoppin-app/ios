@@ -871,6 +871,8 @@ struct TextRoomView: View {
                 inlineNote(icon: "photo.badge.exclamationmark",
                            text: String(localized: "Photos and voice messages need Wi-Fi or mobile data. They'll send when you're back online."),
                            tint: .secondary)
+            } else if MeshNode.shared.isRunning {
+                inlineNote(icon: RouteSymbol.mesh, text: String(localized: "No internet. With Bluetooth on, your texts can still go through phones nearby."), tint: .secondary)
             } else {
                 inlineNote(icon: "network.slash",
                            text: String(localized: "Messages will send when you're back online."),
