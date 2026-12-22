@@ -359,7 +359,7 @@ extension BLETransport: CBCentralManagerDelegate {
             switch manager.state {
             case .poweredOn: startScanning()
             default:
-                Log.net.info("BlE central unavailable (state\(manager.state.rawValue, privacy: .public)")
+                Log.net.info("BLE central unavailable (state\(manager.state.rawValue, privacy: .public))")
             }
         }
     }
@@ -488,7 +488,7 @@ extension BLETransport: CBPeripheralManagerDelegate {
         MainActor.assumeIsolated {
                 onStateChange?(manager.state)
                 if manager.state == .poweredOn {
-                 startScanning()
+                 publishService()
             }
         }
     }
