@@ -670,10 +670,14 @@ struct TextRoomView: View {
         let album = PhotoAlbum(urls: photos.compactMap { $0.imageFilename.map { store.imageURL($0) } },
                                front: frontBinding,
                                zoomID: id)
-        return bubble(for: front, startsRun: startsRun,
-                      album: album,
-                      showsFooter: photos.contains { $0.id == messages.last?.id })
-            .accessibilityAction(named: Text("Reply")) { startReply(to: front) }
+        return SwipeableRow(messageID: id, swipe: swipe, replyThreshold: Self.replyThreshold, timeRevealWidth: Self.timeRevealWidth) {
+            bubble(for: front, startsRun: startsRun,
+                   album: album,
+                   showsFooter: photos.contains { $0.id == messages.last?.id})
+        } time: {
+            revealedTime(for: front)
+        }
+        .accessibilityAction (named: Text("Reply")) {startReply(to: front)}
     }
 
     private func revealedTime(for message: StoredMessage) -> some View {
