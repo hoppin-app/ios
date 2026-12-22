@@ -54,8 +54,9 @@ struct TextRoomView: View {
     @ObservedObject private var trust = TrustStore.shared
 
     @State private var fullScreenPhotos: PhotoViewerItem?
-    @State private var showGroupDetail = false
-    @State private var showContactDetail = false
+    /// The contact or group card over the chat. Pass it on, don't read it in
+    /// this view's body: that would redraw the whole chat with the card.
+    @State private var cards = ChatCards()
     /// A group member whose card is open, from tapping their photo.
     @State private var memberCard: Contact?
     @State private var showSaveContact = false
@@ -293,9 +294,10 @@ struct TextRoomView: View {
         .appBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for:.navigationBar)
-        .contactDetailBloom(contact: cardContact,
-                            isPresented: $showContactDetail,
-                            namespace: contactAvatar)
+        .modifier(ChatCardPanels(cards: cards,
+                                 contact: cardContact,
+                                 groupID: group?.id,
+                                 namespace: contactAvatar))
         .fullScreenCover(item: $fullScreenPhotos) { item in
             FullScreenImageViewer(urls: item.urls,
                                   startIndex: item.startIndex,
@@ -307,9 +309,6 @@ struct TextRoomView: View {
                 .navigationTransition(.zoom(sourceID: item.sourceID, in: photoZoom))
         }
         .sheet(item: $memberCard) { ContactDetailSheet(contact: $0) }
-        .groupDetailBloom(groupID: group?.id,
-                          isPresented: $showGroupDetail,
-                          namespace: contactAvatar)
         .alert("Delete for everyone?",
                isPresented: Binding(get: { pendingDeleteForEveryone != nil },
                                     set: { if !$0 { pendingDeleteForEveryone = nil } })) {
@@ -560,13 +559,13 @@ struct TextRoomView: View {
                                onBack: { dismiss() },
                                onTapTitle: {
                                    if isGroup {
-                                       withAnimation(.contactBloom) { showGroupDetail = true }
+                                       withAnimation(.contactBloom) { cards.group = true }
                                    } else if cardContact != nil {
-                                       withAnimation(.contactBloom) { showContactDetail = true }
+                                       withAnimation(.contactBloom) { cards.contact = true }
                                    }
                                },
                                avatarNamespace: contactAvatar,
-                               hidesAvatar: showContactDetail || showGroupDetail){translateMenu}
+                               cards: cards){translateMenu}
                 })
             }
         }
@@ -838,9 +837,9 @@ struct TextRoomView: View {
                 phone: ConversationNaming.name(for: phone, store: store),
                 onVerify: {
                     if isGroup {
-                        withAnimation(.contactBloom) { showGroupDetail = true }
+                        withAnimation(.contactBloom) { cards.group = true }
                     } else {
-                        withAnimation(.contactBloom) { showContactDetail = true }
+                        withAnimation(.contactBloom) { cards.contact = true }
                     }
                 },
                 onAccept: {
@@ -991,6 +990,23 @@ private struct ThreadFit: Equatable {
     var offTop: Bool
     var bottomInset: CGFloat
     var nearBottom: Bool
+}
+
+// MARK: - Cards over the chat
+
+/// Presents the contact and group cards. Its own modifier so that it, not the
+/// chat around it, is what reads `cards` and redraws when one opens.
+private struct ChatCardPanels: ViewModifier {
+    @Bindable var cards: ChatCards
+    let contact: Contact?
+    let groupID: String?
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        content
+            .contactDetailBloom(contact: contact, isPresented: $cards.contact, namespace: namespace)
+            .groupDetailBloom(groupID: groupID, isPresented: $cards.group, namespace: namespace)
+    }
 }
 
 // MARK: - Swipe rows
