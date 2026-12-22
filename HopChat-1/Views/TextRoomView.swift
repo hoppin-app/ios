@@ -60,6 +60,7 @@ struct TextRoomView: View {
     /// A group member whose card is open, from tapping their photo.
     @State private var memberCard: Contact?
     @State private var showSaveContact = false
+    @State private var canAskForContacts = PhoneBook.canAsk
     @State private var contactName = ""
     @State private var saveContactError: String?
     @State private var voiceSendError: String?
@@ -896,7 +897,32 @@ struct TextRoomView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .disabled(savingContact)
+            
+            if canAskForContacts {
+                Button {
+                    Task { await findInPhoneBook(contact.phone) }
+                } label: {
+                    Label("Find in iPhone contacts", systemImage: "person.crop.circle.badge.questionmark")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 40)
+                        .glassPill(interactive: true)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+            }
         }
+    }
+    
+    private func findInPhoneBook(_ phone: String) async {
+        let allowed = await PhoneBook.ask()
+        canAskForContacts = PhoneBook.canAsk
+        guard allowed else { return }
+        let name = await Task.detached { PhoneBook.name(for: phone)}.value
+        store.setPhoneBookName(phone: phone, name: name)
     }
 
     /// One of ours is a photo that has not gone anywhere yet.

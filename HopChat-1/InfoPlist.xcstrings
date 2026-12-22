@@ -61,6 +61,18 @@
         }
       }
     },
+    "NSContactsUsageDescription" : {
+      "comment" : "Privacy - Contacts Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "hoppin shows the names from your contacts instead of phone numbers. Your contacts are never uploaded."
+          }
+        }
+      }
+    },
     "NSFaceIDUsageDescription" : {
       "comment" : "Privacy - Face ID Usage Description",
       "extractionState" : "manual",
@@ -79,23 +91,6 @@
         }
       }
     },
-    "NSMicrophoneUsageDescription" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "hoppin uses the microphone to record voice messages you choose to send."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O hoppin usa o microfone para gravar mensagens de voz que escolher enviar."
-          }
-        }
-      }
-    },
     "NSLocalNetworkUsageDescription" : {
       "comment" : "Privacy - Local Network Usage Description",
       "extractionState" : "manual",
@@ -110,6 +105,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O hoppin usa a rede local para entregar as suas mensagens encriptadas diretamente a utilizadores do hoppin que estejam por perto. As mensagens também são entregues através do nosso servidor de retransmissão, pela Internet."
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hoppin uses the microphone to record voice messages you choose to send."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O hoppin usa o microfone para gravar mensagens de voz que escolher enviar."
           }
         }
       }
