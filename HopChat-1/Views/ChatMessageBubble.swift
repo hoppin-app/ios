@@ -331,7 +331,7 @@ struct ChatMessageBubble: View {
                     .modifier(BubbleBackground(isMine: isMine, fill: bubbleFill, isBare: isAlbum,
                                                outlined: !isMine && theirHex == nil))
 
-                    if showsFooter || (isMine && message.status == .failed) {
+                    if isMine && (showsFooter || message.status == .failed) {
                         footer
                     }
                 }
@@ -476,24 +476,9 @@ struct ChatMessageBubble: View {
     @ViewBuilder
     private var footer: some View {
         HStack(spacing: 5) {
-            Text(ChatFormatters.time(message.timestamp))
+            MessageStatusIcon(status: message.status)
                 .font(.caption2)
-                .foregroundStyle(Color(.tertiaryLabel))
-
-            RouteIcon(route: message.route).font(.caption2)
-
-            if isMine {
-                MessageStatusIcon(status: message.status)
-                    .font(.caption2)
-            }
-
-            if isWaitingForNetwork {
-                Text("Waiting for Wi-Fi or mobile data")
-                    .font(.caption2)
-                    .foregroundStyle(Color(.tertiaryLabel))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
+                    
             if isMine, message.status == .failed {
                 Button(action: onRetry) {
                     Text("Retry")
