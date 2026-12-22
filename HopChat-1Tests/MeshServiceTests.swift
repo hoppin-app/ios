@@ -29,6 +29,7 @@ final class FakeMesh: MeshDelivering {
     var linkCount = 1
     var hints: () -> Set<UInt8> = { [] }
     var onEnvelope: ((MeshPacket) -> Bool)?
+    var onPeerConnect: (() -> Void)?
 
     private(set) var startCount = 0
     private(set) var stopCount = 0

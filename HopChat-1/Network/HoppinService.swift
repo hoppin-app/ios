@@ -886,7 +886,7 @@ final class KademliaService: ObservableObject {
             $0.isOnline() && $0.certificateJSON == pinned?.encodedJSON()
         } ?? false
 
-        if !force, let pinned, isFresh || provenOnLAN,
+        if !force, let pinned, isFresh || provenOnLAN || !pathSatisfied,
            pinned.isValid(serverKeyBase64: server.serverKeyBase64, now: now) {
             return pinned
         }
@@ -2739,6 +2739,7 @@ final class KademliaService: ObservableObject {
             Task { await self.processIncoming(envelope, viaMesh: true) }
             return true
         }
+        mesh.onPeerConnect = { [weak self] in Task { await self?.retryPending(ignoringBackoff:true)}}
         mesh.start()
     }
 
