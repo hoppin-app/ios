@@ -576,9 +576,9 @@ private struct SafetyNumberGrid: View {
     }
 }
 
-/// One group of five. The first time, the digits churn like a departures
-/// board until the number arrives, then lock left to right. After that, a
-/// new value rolls up over the old one, as on the website.
+/// One group of five. The first time, the digits wait for the card to settle,
+/// churn like a departures board until the number arrives, then lock left to
+/// right. After that, a new value rolls up over the old one, as on the website.
 private struct DigitGroup: View {
     let target: String?
     let index: Int
@@ -589,6 +589,12 @@ private struct DigitGroup: View {
     @State private var locked = false
     /// Bumped for each later change, so the new value enters as a new view.
     @State private var roll = 0
+    /// The churn has begun, so the number arriving mid-churn doesn't wait again.
+    @State private var churning = false
+
+    /// How long the digits hold still first. Twelve groups changing every
+    /// 60 ms were over half the app's work while the card was opening.
+    private static let settle: Duration = .milliseconds(450)
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -626,9 +632,14 @@ private struct DigitGroup: View {
             if let target { shown = target; locked = true }
             return
         }
+        if !churning {
+            try? await Task.sleep(for: Self.settle)
+            if Task.isCancelled { return }
+            churning = true
+        }
         // Churn until the number arrives, then a few more turns (more for
         // later groups) so they settle left to right, row by row.
-        var turns = target == nil ? Int.max : 2 + index
+        var turns = target == nil ? Int.max : 1 + index / 2
         while turns > 0 {
             shown = String((0..<5).map { _ in "0123456789".randomElement()! })
             try? await Task.sleep(for: .milliseconds(60))

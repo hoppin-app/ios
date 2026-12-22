@@ -106,9 +106,19 @@ private struct BloomPanel<Panel: View>: ViewModifier {
                             .onTapGesture { close() }
                             .transition(.opacity)
                             .accessibilityHidden(true)
-                        panel
+                        // Pinned above the dim. While they are being removed
+                        // SwiftUI keeps no order of its own: the dim jumped
+                        // in front and closing flashed the card grey.
+                        AppBackground()
+                            .transition(PanelWindow(dragY: dragY, grows: !reduceMotion))
+                            .zIndex(1)
+                        panel.zIndex(2)
                     }
                 }
+                // Here and not on the panel: a view that is scaled or dragged
+                // stops reaching into the safe area, so the panel's bottom
+                // edge jumped as opening ended and as closing began.
+                .ignoresSafeArea(edges: .bottom)
             }
             .onChange(of: open) { _, isOpen in
                 if isOpen {
@@ -122,22 +132,15 @@ private struct BloomPanel<Panel: View>: ViewModifier {
         panelContent(close, reduceMotion ? nil : namespace)
             .padding(.top, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // The app's own backdrop, lava and drawings. Core Animation plays
-            // both, so a second copy over the chat costs next to nothing.
-            .background {
-                AppBackground()
-                    .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
-            }
             .overlay(alignment: .top) { grabber }
             .overlay(alignment: .topTrailing) { closeButton }
             .padding(.horizontal, 8)
             .padding(.top, 8)
             .padding(.bottom, 8)
-            .ignoresSafeArea(edges: .bottom)
             .offset(y: dragY)
             // Closing is opening in reverse: it shrinks back into the header.
             .transition(reduceMotion ? .opacity
-                        : .scale(scale: 0.92, anchor: .top).combined(with: .opacity))
+                        : .scale(scale: PanelWindow.closedScale, anchor: .top).combined(with: .opacity))
             .accessibilityAddTraits(.isModal)
             .accessibilityAction(.escape) { close() }
     }
@@ -185,6 +188,35 @@ private struct BloomPanel<Panel: View>: ViewModifier {
     }
 }
 
+/// Shows the panel's backdrop through a window the shape of the panel. The
+/// backdrop is the same full-screen lava and drawings as the chat behind. The
+/// drawings find their place from the size of the view they are in, so a
+/// backdrop the size of the panel put them somewhere else: opening and
+/// closing showed every drawing twice, sliding apart.
+///
+/// Only the window grows, in step with the panel. A plain scale transition
+/// would grow the drawings too, and slide them about.
+private struct PanelWindow: Transition {
+    static let closedScale: CGFloat = 0.92
+
+    /// The window follows the panel's drag; what is behind it stays put.
+    let dragY: CGFloat
+    /// False with Reduce Motion: it only fades.
+    let grows: Bool
+
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content
+            .mask {
+                // The panel's own insets, so the two edges are one.
+                RoundedRectangle(cornerRadius: 44, style: .continuous)
+                    .padding(8)
+                    .offset(y: dragY)
+                    .scaleEffect(grows && !phase.isIdentity ? Self.closedScale : 1, anchor: .top)
+            }
+            .opacity(phase.isIdentity ? 1 : 0)
+    }
+}
+
 // MARK: - Content
 
 private struct ContactDetailContent: View {
@@ -216,6 +248,11 @@ private struct ContactDetailContent: View {
     @State private var addContactError: String?
     /// Drives the cascade: tiles rise in one after another once this flips.
     @State private var revealed = false
+    /// From a chat, everything below the first tiles joins a frame later and
+    /// then rises. Built in one go, the card held up the first frame of its
+    /// own opening.
+    @State private var restBuilt = false
+    @State private var restRevealed = false
     /// Tapping the photo opens it full screen, zooming out of the avatar.
     @State private var showPhoto = false
     @Namespace private var photoZoom
@@ -229,6 +266,7 @@ private struct ContactDetailContent: View {
     private var isSaved: Bool { store.contact(for: contact.phone)?.isSaved == true }
     private var hasRecord: Bool { store.contact(for: contact.phone) != nil }
     private var isPanel: Bool { if case .panel = style { true } else { false } }
+    private var buildsInStages: Bool { isPanel && !reduceMotion }
     private var encryptionReady: Bool { kad.isEncryptionReady(for: live.phone) }
     private var conversationID: String { ConversationStore.conversationID(peer: live.phone) }
     private var translateLanguage: String? { store.translateLanguage(for: conversationID) }
@@ -249,10 +287,12 @@ private struct ContactDetailContent: View {
             VStack(alignment: .leading, spacing: 12) {
                 hero
                 actions.rise(1, revealed)
-                ContactTrustCard(contact: live).rise(2, revealed)
-                facts.rise(3, revealed)
-                nearby.rise(3, revealed)
-                dangerZone.rise(4, revealed)
+                if restBuilt || !buildsInStages {
+                    ContactTrustCard(contact: live).rise(2, restRevealed)
+                    facts.rise(3, restRevealed)
+                    nearby.rise(3, restRevealed)
+                    dangerZone.rise(4, restRevealed)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 40)
@@ -266,11 +306,20 @@ private struct ContactDetailContent: View {
         }
         .onAppear {
             guard !revealed else { return }
-            if isPanel && !reduceMotion {
-                // Next run loop, so the cascade animates from its start state.
-                Task { @MainActor in revealed = true }
+            if buildsInStages {
+                let frame = Duration.milliseconds(16)
+                Task { @MainActor in
+                    // Next run loop, so the cascade animates from its start state.
+                    revealed = true
+                    try? await Task.sleep(for: frame)
+                    restBuilt = true
+                    try? await Task.sleep(for: frame)
+                    restRevealed = true
+                }
             } else {
                 revealed = true
+                restBuilt = true
+                restRevealed = true
             }
         }
         .fullScreenCover(isPresented: $showPhoto) {

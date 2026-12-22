@@ -9,7 +9,7 @@
 //  This is the only object the rest of the app needs to know about. In phase 3
 //  `KademliaService` sets `hints` and `onEnvelope` and starts sending real
 //  mail; until then the developer screen drives it with test packets.
-//
+
 
 import Foundation
 import CoreBluetooth
@@ -26,6 +26,7 @@ protocol MeshDelivering: AnyObject {
     var hints: () -> Set<UInt8> { get set }
     /// A packet whose hint matched. Return true when it really was ours.
     var onEnvelope: ((MeshPacket) -> Bool)? { get set }
+    var onPeerConnect: (() -> Void)? { get set }
 
     func start()
     func stop()
@@ -53,6 +54,8 @@ final class MeshNode: ObservableObject, MeshDelivering {
     /// A packet whose hint matched. Return true when it really was ours.
     /// It is forwarded either way — that is what hides the recipient.
     var onEnvelope: ((MeshPacket) -> Bool)?
+    var onPeerConnect: (() -> Void)?
+
 
     @Published private(set) var isRunning = false
     @Published private(set) var linkCount = 0
@@ -84,6 +87,7 @@ final class MeshNode: ObservableObject, MeshDelivering {
             router.attach(link)
             linkCount = router.linkCount
             Log.net.info("Mesh link up (\(self.router.linkCount, privacy: .public) total)")
+            onPeerConnect?()
         }
         transport.onLinkDown = { [weak self] id in
             guard let self else { return }
