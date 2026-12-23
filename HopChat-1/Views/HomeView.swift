@@ -395,6 +395,8 @@ struct ChatListView: View {
                     } label: {
                         Label("Delete", systemImage: "trash")
                     }
+                    .tint(.red)
+                    .foregroundStyle(.white)
 
                     if let groupID = conversation.groupID,
                        store.group(id: groupID)?.isActive == true {
