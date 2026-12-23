@@ -283,6 +283,7 @@ struct TextRoomView: View {
                              placeholder: String(localized: "Message"),
                              reply: reply,
                              onCancelReply: { withAnimation(.snappy) { reply.preview = nil } },
+                             scrollToMessage: { scrollTarget = $0 },
                              conversationLanguage: translateLanguage,
                              onSend: send,
                              onImage: sendImage,

@@ -30,6 +30,7 @@ struct ChatComposer: View {
     /// The message being replied to, shown above the field.
     var reply: ReplyState
     var onCancelReply: () -> Void = {}
+    var scrollToMessage: (String) -> Void = {_ in }
     /// The chat's auto-translate language, if the user set one. It is the
     /// strongest hint about what language the draft is being written in.
     var conversationLanguage: String? = nil
@@ -446,15 +447,21 @@ struct ChatComposer: View {
 
     private func replyBar(_ preview: ReplyPreview) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "arrowshape.turn.up.left.fill")
-                .font(.footnote)
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
+            
+            Button{
+                scrollToMessage(preview.messageID)}
+            label: {
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
 
-            ReplyQuote(preview: preview)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("Replying to \(preview.author): \(preview.snippet)"))
-
+                ReplyQuote(preview: preview)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("Replying to \(preview.author): \(preview.snippet)"))
+            }.contentShape(Rectangle())
+                .buttonStyle(.plain)
+          
             Button(action: onCancelReply) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.title3)
