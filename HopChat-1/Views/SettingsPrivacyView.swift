@@ -227,7 +227,7 @@ struct SettingsBlockedContactsView: View {
     @StateObject private var store = ConversationStore.shared
 
     private var blocked: [Contact] {
-        store.contacts.filter(\.isBlocked).sorted { $0.name < $1.name }
+        store.contacts.filter(\.isBlocked).sorted { $0.displayName < $1.displayName }
     }
 
     var body: some View {
@@ -243,8 +243,8 @@ struct SettingsBlockedContactsView: View {
                         ForEach(blocked) { contact in
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(contact.name)
-                                    if contact.name != contact.phone {
+                                    Text(contact.displayName)
+                                    if contact.displayName != contact.phone {
                                         Text(contact.phone)
                                             .font(.subheadline)
                                             .foregroundStyle(.secondary)
@@ -260,7 +260,7 @@ struct SettingsBlockedContactsView: View {
                                 }
                                 .buttonStyle(.bordered)
                                 .frame(minHeight: 44)
-                                .accessibilityLabel(Text("Unblock \(contact.name)"))
+                                .accessibilityLabel(Text("Unblock \(contact.displayName)"))
                             }
                             .padding(.vertical, 2)
                         }
