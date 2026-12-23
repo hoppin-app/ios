@@ -497,9 +497,10 @@ struct TextRoomView: View {
                         // anchor doesn't fire: keep the newest message in view.
                         // Never mid-scroll, or it yanks the thread away from
                         // the reader's finger.
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            scrollPosition.scrollTo(edge: .bottom)
-                        }
+                        // Not animated here: an opening bar already changes
+                        // the inset on every frame. Starting an animation on
+                        // each of them left the messages chasing the bar.
+                        scrollPosition.scrollTo(edge: .bottom)
                     } else if new.fits, new.offTop, scrollFlags.isIdle {
                         // A short thread got pushed off the top: put it back.
                         withAnimation(.easeOut(duration: 0.2)) {
@@ -1157,8 +1158,10 @@ private struct BottomBar<Bar: View>: ViewModifier {
     @ViewBuilder let bar: Bar
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
+            // Not a safeAreaBar: that one ignores taps outside the bar, where
+            // the attachment panel floats.
             content
-                .safeAreaBar(edge: .bottom, spacing: 0) { bar }
+                .safeAreaInset(edge: .bottom, spacing: 0) { bar }
                 .scrollEdgeEffectHidden(true, for: .bottom)
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) { bar }

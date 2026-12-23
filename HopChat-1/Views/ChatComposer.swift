@@ -108,29 +108,6 @@ struct ChatComposer: View {
                 replyBar(preview)
             }
 
-            if showAttachments {
-                AttachmentPanel(page: $attachmentPage,
-                                selection: $selectedPhotos,
-                                isSending: isPreparingImage,
-                                onSendSelection: {
-                                    let items = selectedPhotos
-                                    Task { await prepare(items) }
-                                },
-                                sendFill: BubbleColor.color(from: bubbleHex),
-                                sendText: BubbleColor.textColor(from: bubbleHex),
-                                onCamera: {
-                                    closeAttachments()
-                                    showCamera = true
-                                },
-                                onAllPhotos: {
-                                    closeAttachments()
-                                    showAllPhotos = true
-                                })
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .transition(.scale(scale: 0.2, anchor: .bottomLeading).combined(with: .opacity))
-            }
-
             Group {
                 if voice.isRecording || voice.recording != nil {
                     voiceRow
@@ -147,6 +124,10 @@ struct ChatComposer: View {
                              alignment: .center)
                     .padding(.bottom, 4)
             }
+        }
+        .overlay(alignment: .top) {
+            attachmentPanel
+                .alignmentGuide(.top) { $0[.bottom] + 6 }
         }
         .onChange(of: text) { _, newValue in
             guard !newValue.isEmpty, !isSendBlocked else { return }
@@ -193,6 +174,35 @@ struct ChatComposer: View {
                 voice.cancel()
                 voice.error = String(localized: "Recording was interrupted.")
             }
+        }
+    }
+
+    /// The + menu. It floats over the thread instead of taking room in the
+    /// bar: as part of the bar it changed the thread's bottom inset on every
+    /// frame it opened, and the messages lagged behind it.
+    @ViewBuilder
+    private var attachmentPanel: some View {
+        if showAttachments {
+            AttachmentPanel(page: $attachmentPage,
+                            selection: $selectedPhotos,
+                            isSending: isPreparingImage,
+                            onSendSelection: {
+                                let items = selectedPhotos
+                                Task { await prepare(items) }
+                            },
+                            sendFill: BubbleColor.color(from: bubbleHex),
+                            sendText: BubbleColor.textColor(from: bubbleHex),
+                            onCamera: {
+                                closeAttachments()
+                                showCamera = true
+                            },
+                            onAllPhotos: {
+                                closeAttachments()
+                                showAllPhotos = true
+                            })
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .transition(.scale(scale: 0.2, anchor: .bottomLeading).combined(with: .opacity))
         }
     }
 
