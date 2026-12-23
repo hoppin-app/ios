@@ -61,8 +61,6 @@ struct VerificationView: View {
                     )
                 }
             }
-            .appBackground()
-            .navigationBarTitleDisplayMode(.inline)
             #if DEBUG
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

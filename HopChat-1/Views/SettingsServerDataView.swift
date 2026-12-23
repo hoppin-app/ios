@@ -15,126 +15,140 @@ struct SettingsServerDataView: View {
 
     @StateObject private var kad = KademliaService.shared
 
+    /// The keys and dates, folded away: few people need them.
+    @State private var showsCertificate = false
+
     private var certificate: IdentityCertificate? { CryptoManager.shared.certificate }
 
     var body: some View {
-        Form {
-            Group {
-                heldSection
-                notHeldSection
-                avoidingSection
-                removalSection
-            }
-            .backdropListRows()
-        }
-        .appBackground()
-        .navigationTitle(Text("Your Data"))
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    // MARK: - Held
-
-    private var heldSection: some View {
-        Section {
-            row(String(localized: "Phone number"),
-                kad.myPhone.isEmpty ? String(localized: "Not verified") : kad.myPhone)
-
-            if let certificate {
-                row(String(localized: "Certificate issued"), stamp(certificate.issuedAt))
-                row(String(localized: "Certificate expires"), stamp(certificate.expiresAt))
-                row(String(localized: "Serial"), certificate.serial)
-                keyRow(String(localized: "Signing key"), certificate.signingKey)
-                keyRow(String(localized: "Agreement key"), certificate.agreementKey)
-            }
-
-            row(String(localized: "Relay"), AppConfig.serverHost)
-
-            row(String(localized: "Notification token"),
-                PushRegistration.shared.isRegisteredWithRelay
-                    ? String(localized: "Registered")
-                    : String(localized: "Not registered"))
-        } header: {
-            Text("What the relay holds")
-        } footer: {
-            Text("Both keys are public halves. They are how other people encrypt to you, and they reveal nothing about your messages. Undelivered messages sit on the relay as sealed envelopes and are erased the moment your phone collects them. The notification token lets the relay ask Apple to wake your phone; turning off message notifications removes it.")
+        CardPage(String(localized: "Your Data")) { revealed in
+            notHeldSection.rise(1, revealed)
+            workedOutSection.rise(2, revealed)
+            heldSection.rise(3, revealed)
+            removalSection.rise(4, revealed)
         }
     }
 
     // MARK: - Not held
 
     private var notHeldSection: some View {
-        Section {
-            point("lock.fill", Color.accentColor,
-                  String(localized: "Your messages, photos and what you typed. They are sealed with keys the relay does not have."))
-            point("person.2.slash.fill", Color.accentColor,
-                  String(localized: "Your contact list. It is never uploaded, so the relay cannot tell who you know."))
-            point("key.slash.fill", Color.accentColor,
-                  String(localized: "Your private keys. They are generated on this device and never leave the Keychain."))
-            point("externaldrive.badge.xmark", Color.accentColor,
-                  String(localized: "Your chat history. Conversations live on this device only."))
-        } header: {
-            Text("What it never sees")
+        CardSection(title: "What it never sees") {
+            CardInfoRow(CardRowLabel("Messages and photos",
+                                     subtitle: Text("Sealed with keys the relay does not have."),
+                                     symbol: "lock.fill", symbolTint: Palette.accent))
+            CardDivider()
+            CardInfoRow(CardRowLabel("Your contact list",
+                                     subtitle: Text("Never uploaded, so it cannot tell who you know."),
+                                     symbol: "person.2.slash.fill", symbolTint: Palette.accent))
+            CardDivider()
+            CardInfoRow(CardRowLabel("Your private keys",
+                                     subtitle: Text("Made on this device. They never leave the Keychain."),
+                                     symbol: "key.slash.fill", symbolTint: Palette.accent))
+            CardDivider()
+            CardInfoRow(CardRowLabel("Your chat history",
+                                     subtitle: Text("Conversations live on this device only."),
+                                     symbol: "externaldrive.badge.xmark", symbolTint: Palette.accent))
         }
     }
 
     // MARK: - Unavoidable
 
-    private var avoidingSection: some View {
-        Section {
-            point("eye.fill", Palette.warn,
-                  String(localized: "Your IP address, and the time each message passes through."))
-            point("arrow.left.arrow.right", Palette.warn,
-                  String(localized: "Who you are writing to, whenever a message goes through the relay rather than straight to the other phone."))
-            point("bell.fill", Palette.warn,
-                  String(localized: "Whether what you send is a message or just a receipt or update, since only messages show a notification on the other phone."))
-        } header: {
-            Text("What it can work out")
-        } footer: {
-            Text("Messages sent on the same Wi-Fi, over Bluetooth, or directly across the internet never reach the relay, so none of this is recorded for them.")
+    private var workedOutSection: some View {
+        CardSection(title: "What it can work out",
+                    footnote: Text("Messages sent on the same Wi-Fi, over Bluetooth, or directly across the internet never reach the relay, so none of this is recorded for them.")) {
+            CardInfoRow(CardRowLabel("Your IP address",
+                                     subtitle: Text("And the time each message passes through."),
+                                     symbol: "eye.fill", symbolTint: Palette.warn))
+            CardDivider()
+            CardInfoRow(CardRowLabel("Who you are writing to",
+                                     subtitle: Text("When a message goes through the relay rather than straight to the other phone."),
+                                     symbol: "arrow.left.arrow.right", symbolTint: Palette.warn))
+            CardDivider()
+            CardInfoRow(CardRowLabel("Message, or receipt",
+                                     subtitle: Text("Which of the two you send, since only messages show a notification."),
+                                     symbol: "bell.fill", symbolTint: Palette.warn))
+        }
+    }
+
+    // MARK: - Held
+
+    private var heldSection: some View {
+        CardSection(title: "What the relay holds",
+                    footnote: Text("Both keys are public halves. They are how other people encrypt to you, and they reveal nothing about your messages. Undelivered messages sit on the relay as sealed envelopes and are erased the moment your phone collects them. The notification token lets the relay ask Apple to wake your phone; turning off message notifications removes it.")) {
+            row("Phone number", kad.myPhone.isEmpty ? String(localized: "Not verified") : kad.myPhone)
+            CardDivider(inset: 16)
+            row("Relay", AppConfig.serverHost)
+            CardDivider(inset: 16)
+            row("Notification token",
+                PushRegistration.shared.isRegisteredWithRelay
+                    ? String(localized: "Registered")
+                    : String(localized: "Not registered"))
+
+            if let certificate {
+                CardDivider(inset: 16)
+                Button {
+                    withAnimation(.snappy) { showsCertificate.toggle() }
+                } label: {
+                    HStack(spacing: 8) {
+                        CardRowLabel("Keys and certificate")
+                        Spacer(minLength: 8)
+                        CardChevron()
+                            .rotationEffect(.degrees(showsCertificate ? 90 : 0))
+                    }
+                    .cardRow()
+                }
+                .buttonStyle(CardRowButtonStyle())
+                .accessibilityValue(Text(showsCertificate ? "Expanded" : "Collapsed"))
+
+                if showsCertificate {
+                    Group {
+                        CardDivider(inset: 16)
+                        row("Certificate issued", stamp(certificate.issuedAt))
+                        CardDivider(inset: 16)
+                        row("Certificate expires", stamp(certificate.expiresAt))
+                        CardDivider(inset: 16)
+                        row("Serial", certificate.serial)
+                        CardDivider(inset: 16)
+                        row("Signing key", short(certificate.signingKey))
+                        CardDivider(inset: 16)
+                        row("Agreement key", short(certificate.agreementKey))
+                    }
+                    .transition(.opacity)
+                }
+            }
         }
     }
 
     // MARK: - Removal
 
     private var removalSection: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 6) {
             NavigationLink {
                 DeleteAccountView()
             } label: {
                 Label("Delete account", systemImage: "trash")
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .glassCapsule()
+                    .contentShape(Capsule())
             }
-            .tint(.red)
-        } footer: {
-            Text("Deleting removes your certificate and any undelivered envelopes from the relay. Messages already delivered to other people stay on their phones.")
+            .buttonStyle(.plain)
+            CardFootnote(Text("Deleting removes your certificate and any undelivered envelopes from the relay. Messages already delivered to other people stay on their phones."))
         }
+        .padding(.top, 6)
     }
 
     // MARK: - Pieces
 
-    private func row(_ title: String, _ value: String) -> some View {
-        LabeledContent(title) {
-            Text(value)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
-        }
+    private func row(_ title: LocalizedStringKey, _ value: String) -> some View {
+        CardInfoRow(CardRowLabel(title), value: value)
     }
 
     /// Keys are long and nobody reads them in full; the ends are enough to
     /// compare against another device.
-    private func keyRow(_ title: String, _ key: String) -> some View {
-        row(title, key.count > 16 ? "\(key.prefix(8))…\(key.suffix(6))" : key)
-    }
-
-    private func point(_ icon: String, _ tint: Color, _ text: String) -> some View {
-        Label {
-            Text(text)
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: icon).foregroundStyle(tint)
-        }
-        .padding(.vertical, 2)
+    private func short(_ key: String) -> String {
+        key.count > 16 ? "\(key.prefix(8))…\(key.suffix(6))" : key
     }
 
     private func stamp(_ epochSeconds: Int64) -> String {

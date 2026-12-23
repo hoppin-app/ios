@@ -8,25 +8,19 @@ import UIKit
 
 struct LavaBackground: View {
 
-    @AppStorage(AppConfig.Keys.animatedBackground) private var animated = true
+    @StateObject private var clock = BackgroundClock.shared
     @AppStorage(AppConfig.Keys.backgroundTheme) private var themeRaw = BackgroundTheme.plain.rawValue
     @AppStorage(AppConfig.Keys.backgroundCustomColors) private var customHex = ""
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     var body: some View {
         LavaLayer(base: UIColor(baseColor),
                   colors: palette.map { UIColor($0).withAlphaComponent(isDark ? 0.15 : 0.55) },
-                  moving: animated && !reduceMotion && !lowPower,
-                  stillAtStart: !animated)
+                  moving: clock.isRunning)
             .overlay(scrim)
             .ignoresSafeArea()
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-                lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-            }
     }
 
     private var isDark: Bool { colorScheme == .dark }
@@ -51,26 +45,23 @@ private struct LavaLayer: UIViewRepresentable {
     let base: UIColor
     let colors: [UIColor]
     let moving: Bool
-    let stillAtStart: Bool
 
     func makeUIView(context: Context) -> LavaLayerView { LavaLayerView() }
 
     func updateUIView(_ view: LavaLayerView, context: Context) {
-        view.update(base: base, colors: colors, moving: moving, stillAtStart: stillAtStart)
+        view.update(base: base, colors: colors, moving: moving)
     }
 }
 
 private final class LavaLayerView: ClockLayerView {
 
     private var colors: [UIColor] = []
-    private var stillAtStart = false
     private var blobLayers: [CAGradientLayer] = []
 
-    func update(base: UIColor, colors: [UIColor], moving: Bool, stillAtStart: Bool) {
+    func update(base: UIColor, colors: [UIColor], moving: Bool) {
         backgroundColor = base
-        let changed = colors != self.colors || stillAtStart != self.stillAtStart
+        let changed = colors != self.colors
         self.colors = colors
-        self.stillAtStart = stillAtStart
         isMoving = moving
         if changed { setNeedsRebuild() }
     }
@@ -83,7 +74,6 @@ private final class LavaLayerView: ClockLayerView {
         // How far the soft edge reaches either side of the blob's outline;
         // stands in for the blur the canvas version applied.
         let feather = unit * Self.feather
-        let still = stillAtStart ? 0 : now
 
         for blob in Self.blobs {
             let radius = unit * blob.radius
@@ -98,8 +88,8 @@ private final class LavaLayerView: ClockLayerView {
                                      width: 2 * (radius + feather),
                                      height: 2 * (radius * 1.1 + feather))
             (gradient.colors, gradient.locations) = Self.softEdge(color: color, radius: radius, feather: feather)
-            gradient.position = CGPoint(x: motion.x.value(at: still), y: motion.y.value(at: still))
-            let scale = motion.breath.value(at: still)
+            gradient.position = CGPoint(x: motion.x.value(at: now), y: motion.y.value(at: now))
+            let scale = motion.breath.value(at: now)
             gradient.transform = CATransform3DMakeScale(scale, scale, 1)
             layer.addSublayer(gradient)
             blobLayers.append(gradient)

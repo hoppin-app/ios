@@ -103,7 +103,7 @@ final class ScreenshotTests: XCTestCase {
         try openChat("Wind"); shot("conversation"); back()
         try openSettings()
         tap(app.buttons["Bluetooth mesh"])
-        XCTAssertTrue(app.navigationBars["Bluetooth mesh"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.switches["Send over Bluetooth"].waitForExistence(timeout: 10))
         settle()
         shot("mesh")
     }

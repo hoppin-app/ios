@@ -14,32 +14,29 @@ struct ChangeNumberView: View {
     @StateObject private var service = KademliaService.shared
 
     private enum Step: Equatable {
-        case explain
         case phone
         case code(phone: String, retryAfter: Int)
         case done(phone: String)
     }
 
-    @State private var step: Step = .explain
+    @State private var step: Step = .phone
 
     init() {}
 
     var body: some View {
         Group {
             switch step {
-            case .explain:
-                explanation
-
             case .phone:
                 PhoneNumberStep(
-                    title: String(localized: "New Number"),
-                    explanation: String(localized: "We'll text a 6-digit code to the new number to check it's yours."),
-                    submitTitle: String(localized: "Send Code"),
+                    title: String(localized: "Change number"),
+                    explanation: currentNumber,
+                    fieldLabel: "New Number",
+                    isEnabled: service.isRegistered,
                     onSubmit: { raw in
                         let result = try await service.startNumberChange(newPhone: raw)
                         step = .code(phone: result.normalizedPhone, retryAfter: result.retryAfter)
                     },
-                    onCancel: { step = .explain }
+                    intro: { revealed in points.rise(1, revealed) }
                 )
 
             case .code(let phone, let retryAfter):
@@ -61,74 +58,31 @@ struct ChangeNumberView: View {
                 success(phone)
             }
         }
-        .appBackground()
-        .navigationTitle(Text("Change Number"))
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    // MARK: - Explanation
+    /// The number being left behind, under the title.
+    private var currentNumber: String {
+        service.isRegistered && !service.myPhone.isEmpty
+            ? String(localized: "Currently \(service.myPhone)")
+            : String(localized: "Verify a number first.")
+    }
 
-    private var explanation: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Image(systemName: "arrow.left.arrow.right.circle.fill")
-                        .font(.largeTitle)
-                        .foregroundStyle(Color.accentColor)
-                        .accessibilityHidden(true)
+    // MARK: - What changes
 
-                    Text("Change Your Number")
-                        .hopTitle()
-                }
-
-                if !service.myPhone.isEmpty {
-                    Label {
-                        Text("Currently \(service.myPhone)")
-                    } icon: {
-                        Image(systemName: "phone.fill")
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                }
-
-                VStack(alignment: .leading, spacing: 16) {
-                    ChangeNumberPoint(
-                        icon: "checkmark.seal.fill",
-                        title: Text("Your chats and keys move with you"),
-                        detail: Text("Your messages, contacts and encryption keys stay exactly as they are. Only the number on your certificate changes."))
-                    ChangeNumberPoint(
-                        icon: "paperplane.fill",
-                        title: Text("Your contacts are told automatically"),
-                        detail: Text("hoppin sends each of your contacts a signed notice so their app follows you to the new number without a security warning."))
-                    ChangeNumberPoint(
-                        icon: "xmark.circle.fill",
-                        title: Text("The old number stops working"),
-                        detail: Text("Messages sent to your old number after the change will not reach you, and someone else can verify that number later."))
-                }
-
-                Button {
-                    step = .phone
-                } label: {
-                    Text("Continue")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 28)
-                        .padding(.vertical, 12)
-                }
-                .buttonStyle(.ink)
-                .disabled(!service.isRegistered)
-
-                if !service.isRegistered {
-                    Text("Verify a number first.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 24)
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 16)
-            .frame(maxWidth: 700)
-            .frame(maxWidth: .infinity)
+    private var points: some View {
+        GlassCard {
+            CardInfoRow(CardRowLabel("Your chats and keys move with you",
+                                     subtitle: Text("Only the number on your certificate changes."),
+                                     symbol: "checkmark.seal.fill", symbolTint: Palette.accent))
+            CardDivider()
+            CardInfoRow(CardRowLabel("Your contacts are told automatically",
+                                     subtitle: Text("Their app follows you to the new number, with no security warning."),
+                                     symbol: "paperplane.fill", symbolTint: Palette.accent))
+            CardDivider()
+            CardInfoRow(CardRowLabel("The old number stops working",
+                                     subtitle: Text("Messages sent to it won't reach you, and someone else can verify it later."),
+                                     symbol: "xmark.circle.fill", symbolTint: Palette.warn))
         }
     }
 
@@ -137,9 +91,11 @@ struct ChangeNumberView: View {
     private func success(_ phone: String) -> some View {
         VStack(spacing: 20) {
             Spacer()
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 64))
-                .foregroundStyle(Color.accentColor)
+            Image(systemName: "checkmark")
+                .font(.system(size: 40, weight: .bold))
+                .foregroundStyle(Palette.accent)
+                .frame(width: 96, height: 96)
+                .glassCircle(interactive: false)
                 .accessibilityHidden(true)
             Text("You're on \(phone)")
                 .hopTitle(.title2)
@@ -149,46 +105,16 @@ struct ChangeNumberView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 24)
             Spacer()
-            Button {
-                dismiss()
-            } label: {
-                Text("Done")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 28)
-                    .padding(.vertical, 12)
-            }
-            .buttonStyle(.ink)
+            CardPageButton(Text("Done")) { dismiss() }
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 24)
         .frame(maxWidth: 700)
         .frame(maxWidth: .infinity)
+        .appBackground()
         // The tab bar would sit on top of "Done", and there is nowhere else
         // to go from here anyway.
         .toolbar(.hidden, for: .tabBar)
-    }
-}
-
-private struct ChangeNumberPoint: View {
-    let icon: String
-    let title: Text
-    let detail: Text
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon)
-                .font(.body)
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 24)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                title.font(.headline)
-                detail.font(.subheadline).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 

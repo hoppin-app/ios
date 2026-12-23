@@ -251,6 +251,9 @@ nonisolated enum AppConfig {
         static let notificationsPreview = "hoppin.notifications.showPreview"
         static let notificationsSound   = "hoppin.notifications.sound"
         static let animatedBackground = "hoppin.appearance.animatedBackground"
+        /// Where the background stopped moving; absent while it moves. See
+        /// `BackgroundClock`.
+        static let backgroundStoppedAt = "hoppin.appearance.backgroundStoppedAt"
         static let peopleSort         = "hoppin.people.sort"
         static let backgroundTheme    = "hoppin.appearance.backgroundTheme"
         static let backgroundCustomColors = "hoppin.appearance.customColors"
@@ -309,7 +312,8 @@ nonisolated enum AppConfig {
         [Keys.displayName, Keys.autoTranslate, Keys.translateLang,
          Keys.sendReadReceipts, Keys.sendTypingIndicators,
          Keys.notificationsEnabled, Keys.notificationsPreview, Keys.notificationsSound,
-         Keys.appLockEnabled, Keys.appLockTimeout, Keys.animatedBackground, Keys.peopleSort,
+         Keys.appLockEnabled, Keys.appLockTimeout, Keys.animatedBackground,
+         Keys.backgroundStoppedAt, Keys.peopleSort,
          Keys.backgroundTheme, Keys.backgroundCustomColors, Keys.bubbleColor,
          Keys.theirBubbleColorEnabled, Keys.theirBubbleColor,
          Keys.appLanguage, Keys.typingSuggestions, Keys.meshEnabled, Keys.directInternet, Keys.nearbyDevices,
