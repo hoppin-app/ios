@@ -87,20 +87,18 @@ final class ScreenshotTests: XCTestCase {
         let yourData = app.buttons["Your data on the relay"]
         scrollUntilHittable(yourData)
         tap(yourData)
-        XCTAssertTrue(app.staticTexts["What the relay holds"].waitForExistence(timeout: 10))
-        settle()
-        shot("6-relay-data-top")
-        // The App Store shot starts at "What it never sees", just under the
-        // navigation bar.
-        scroll(app.staticTexts["What it never sees"], toY: 110)
+        XCTAssertTrue(app.staticTexts["Your Data"].waitForExistence(timeout: 10))
+        settle(2)       // the page's title and cards rise in
+        // "What it never sees" comes first, so no scrolling. Use an iPhone 17
+        // for this set: a taller one also shows the relay's address below.
         shot("5-relay-data")
     }
 
     private func captureWebsite() throws {
-        try openChats(waitingFor: "Wind")
+        try openChats(waitingFor: "Alex")
         revealSearch()
         shot("inbox")
-        try openChat("Wind"); shot("conversation"); back()
+        try openChat("Alex"); shot("conversation"); back()
         try openSettings()
         tap(app.buttons["Bluetooth mesh"])
         XCTAssertTrue(app.switches["Send over Bluetooth"].waitForExistence(timeout: 10))
@@ -204,23 +202,6 @@ final class ScreenshotTests: XCTestCase {
         for _ in 0..<8 where !(element.exists && element.isHittable) {
             app.swipeUp(velocity: .slow)
         }
-    }
-
-    /// Drags (no fling) so that `element`'s top lands at `y` points. A drag
-    /// moves the content a little less than the finger (the scroll view waits
-    /// for some movement before it follows), so each drag goes that much further.
-    private func scroll(_ element: XCUIElement, toY y: CGFloat) {
-        XCTAssertTrue(element.waitForExistence(timeout: 10))
-        let slop: CGFloat = 12
-        for _ in 0..<6 {
-            let dy = element.frame.minY - y
-            guard abs(dy) > 4 else { break }
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
-            let end = start.withOffset(CGVector(dx: 0, dy: -(dy + (dy > 0 ? slop : -slop))))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
-            settle(0.6)
-        }
-        settle()
     }
 
     private func settle(_ seconds: TimeInterval = 1) {

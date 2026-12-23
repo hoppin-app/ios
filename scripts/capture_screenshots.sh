@@ -23,6 +23,9 @@
 # (default ../server/venv/bin/python), HOPPIN_SERVER_DIR, DERIVED_DATA, SETS
 # (default "store web-light web-dark").
 #
+# The App Store set: DEVICE="iPhone 17" SETS=store scripts/capture_screenshots.sh
+# (on the taller Pro Max, "Your Data" also shows the relay's address).
+#
 # Afterwards: `swift scripts/make_store_shots.swift OUT_DIR/store` frames the
 # App Store set; the website's scripts/make-shots.py OUT_DIR (then
 # make-glows.py) turns the web sets into public/shots/.
