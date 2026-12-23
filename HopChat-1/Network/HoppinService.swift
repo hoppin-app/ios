@@ -495,9 +495,11 @@ final class KademliaService: ObservableObject {
             let payload = ChatPayload(kind: .numberChange,
                                       newPhone: phone,
                                       newCertificate: certificate.encodedJSON())
-            let contacts = store.contacts.filter { !$0.isBlocked }.map(\.phone)
+            let blocked = store.contacts.filter(\.isBlocked).map(\.phone)
+            let groupMembers = store.groups.filter(\.isActive).flatMap(\.members)
+            let everyone = Set(store.contacts.map(\.phone) + groupMembers).subtracting(blocked)
             
-            await sendUpdate(payload, to: contacts)
+            await sendUpdate(payload, to: everyone.sorted())
             Log.net.info("Number change complete from \(PhoneNumber.masked(oldPhone), privacy: .private) to \(PhoneNumber.masked(phone), privacy: .private)")
             await reconnect()
         } catch let error as ServerError {

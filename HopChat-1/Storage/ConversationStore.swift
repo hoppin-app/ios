@@ -812,7 +812,7 @@ final class ConversationStore: ObservableObject {
         
         for index in pendingUpdates.indices {
             pendingUpdates[index].waitingFor = swap(pendingUpdates[index].waitingFor)
-            pendingUpdates[index].waitingFor = swap(pendingUpdates[index].sentOverMesh)
+            pendingUpdates[index].sentOverMesh = swap(pendingUpdates[index].sentOverMesh)
         }
         persist(pendingUpdates, to:updatesURL)
         
