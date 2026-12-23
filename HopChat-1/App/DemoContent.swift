@@ -4,7 +4,7 @@
 //
 //  App Store and website screenshots only. Launching a DEBUG build with
 //  `-hoppinDemo` fills the store with made-up contacts and chats: the App
-//  Store set by default, or the website's single chat with Wind with
+//  Store set by default, or the website's single chat with Alex with
 //  `-hoppinDemoScene web`. scripts/capture_screenshots.sh drives both. The numbers are in
 //  Ofcom's drama range (+44 7700 900xxx), so none of them is a real person,
 //  and none has keys: nothing here is ever sent anywhere.
@@ -29,7 +29,7 @@ enum DemoContent {
     private static let sam   = "+447700900104"
     private static let priya = "+447700900105"
     private static let alex  = "+447700900106"
-    private static let wind  = "+447700900107"
+    private static let siteAlex = "+447700900107"
     private static let groupID = "demo-group-lisbon"
 
     /// Which set to seed: "store" (default) or "web".
@@ -38,10 +38,10 @@ enum DemoContent {
     }
 
     /// Maya is "on the same Wi-Fi", so her chat reads as a live direct link.
-    /// On the website, Wind was around a moment ago.
+    /// On the website, Alex was around a moment ago.
     static func presence(for phone: String) -> PresenceStatus? {
         guard isRequested else { return nil }
-        if scene == "web" { return phone == wind ? .recently : .offline }
+        if scene == "web" { return phone == siteAlex ? .recently : .offline }
         return phone == maya ? .online : .offline
     }
 
@@ -134,13 +134,13 @@ enum DemoContent {
         add(alex, from: alex, "Thank you 😊", 4_380)
     }
 
-    /// The website's story: Wind asks how a feature is going, then dinner.
+    /// The website's story: Alex asks how a feature is going, then dinner.
     /// The last line is the one the site's notification mock shows arriving
     /// (Journey.tsx), so the two change together.
     private static func seedWebsite(store: ConversationStore, me: String, now: Date, ago: (Double) -> Date) {
-        store.addContact(Contact(phone: wind, name: "Wind", addedAt: now.addingTimeInterval(-30 * 86_400)))
-        store.deleteConversation(wind)
-        let lines: [(fromWind: Bool, body: String, minutesAgo: Double)] = [
+        store.addContact(Contact(phone: siteAlex, name: "Alex", addedAt: now.addingTimeInterval(-30 * 86_400)))
+        store.deleteConversation(siteAlex)
+        let lines: [(fromAlex: Bool, body: String, minutesAgo: Double)] = [
             (true, "How is the new feature coming along?", 24),
             (false, "Great! It has given me some headaches, but it's coming along fine!", 22),
             (true, "Ha, the race condition again?", 20),
@@ -151,13 +151,13 @@ enum DemoContent {
         for (i, line) in lines.enumerated() {
             store.appendMessage(StoredMessage(
                 id: "demo-web-\(i)",
-                conversationID: wind,
-                fromPhone: line.fromWind ? wind : me,
-                toPhone: line.fromWind ? me : wind,
+                conversationID: siteAlex,
+                fromPhone: line.fromAlex ? siteAlex : me,
+                toPhone: line.fromAlex ? me : siteAlex,
                 body: line.body,
                 timestamp: ago(line.minutesAgo),
                 status: .read,
-                isFromMe: !line.fromWind,
+                isFromMe: !line.fromAlex,
                 isRead: true,
                 route: .relay))
         }
