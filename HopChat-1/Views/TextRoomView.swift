@@ -150,7 +150,7 @@ struct TextRoomView: View {
     }
 
     private var isSendBlocked: Bool {
-        !keyChangePhones.isEmpty || (isGroup && group?.isActive != true)
+        !keyChangePhones.isEmpty || (isGroup && group?.isActive != true) || contact?.isBlocked == true
     }
 
     private var title: String {
@@ -962,11 +962,16 @@ struct TextRoomView: View {
     }
     
     private var blockedReason: String? {
+        if contact?.isBlocked == true {
+            return String(localized: "You've blocked this contact")
+        }
+        
         if !keyChangePhones.isEmpty {
             return String(localized: "Review the security code change before sending.")
         }
+       
         if group?.isActive == false {
-            return String(localized: "You have left this group.")
+            return String(localized: "You left this group.")
         }
         return nil
     }
