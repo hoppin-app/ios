@@ -130,6 +130,8 @@ struct ChatComposer: View {
                 .alignmentGuide(.top) { $0[.bottom] + 6 }
         }
         .onChange(of: text) { _, newValue in
+            // Typing puts the panel away.
+            closeAttachments()
             guard !newValue.isEmpty, !isSendBlocked else { return }
             // Local throttle (~1.5 s); the service throttles again at 3 s.
             let now = Date()
@@ -138,15 +140,21 @@ struct ChatComposer: View {
             onTyping()
         }
         .onChange(of: reply.preview?.messageID) { _, id in
-            if id != nil { isFocused = true }
+            guard id != nil else { return }
+            closeAttachments()
+            isFocused = true
         }
         .onChange(of: libraryPhotos) { _, items in
             guard !items.isEmpty else { return }
             Task { await prepare(items) }
         }
         .onChange(of: isFocused) { _, focused in
-            // Typing takes the room back from the panel.
+            // Opening the keyboard puts the panel away too.
             if focused { closeAttachments() }
+        }
+        .onChange(of: attachmentPage) { _, page in
+            // The photo grid is too tall to fit above the keyboard.
+            if page == .photos { isFocused = false }
         }
         .photosPicker(isPresented: $showAllPhotos, selection: $libraryPhotos,
                       maxSelectionCount: AttachmentPanel.maxPhotos,
@@ -217,7 +225,7 @@ struct ChatComposer: View {
                 if showAttachments {
                     closeAttachments()
                 } else {
-                    isFocused = false
+                    // The keyboard stays: the panel floats, so both fit.
                     attachmentPage = .menu
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         showAttachments = true
