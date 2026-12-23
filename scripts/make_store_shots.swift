@@ -2,7 +2,7 @@
 //
 //   swift scripts/make_store_shots.swift [RAW_DIR]
 //
-// Reads the raw screenshots <n>-*.png (1320 × 2868, iPhone 18 Pro Max simulator,
+// Reads the raw screenshots <n>-*.png (1206 × 2622, iPhone 17 simulator,
 // light mode: the `store` set from scripts/capture_screenshots.sh) from RAW_DIR,
 // by default docs/app-store/screenshots, and writes a caption over the screenshot in a phone frame, on the website's
 // colours, once per App Store Connect slot:
@@ -31,7 +31,7 @@ let source = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.
 let output = docsShots.appendingPathComponent("store")
 
 /// The raw screenshots' size, which fixes the screen's shape inside the frame.
-let screenshotSize = CGSize(width: 1320, height: 2868)
+let screenshotSize = CGSize(width: 1206, height: 2622)
 
 /// Everything is laid out at this width in points and scaled to each slot.
 let layoutWidth: CGFloat = 1284
