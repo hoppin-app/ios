@@ -9,19 +9,11 @@
 import SwiftUI
 import os
 
-nonisolated struct ContactPrefill: Identifiable, Hashable {
-    let id = UUID()
-    let phone: String
-    let name: String
-}
-
 /// Laid out like a contact's own card (`ContactDetailSheet`): the big
 /// two-line name with a live glass avatar on the right, the number in a
 /// glass card, quick ways to fill it in, and the prominent glass Add button
 /// within thumb reach. The blocks rise in turn, like the profile's.
 struct ContactAddView: View {
-
-    var prefill: ContactPrefill? = nil
 
     private let kad = KademliaService.shared
     @Environment(\.dismiss) private var dismiss
@@ -109,18 +101,11 @@ struct ContactAddView: View {
                     Button("Cancel") { dismiss() }
                 }
             }
-            .onAppear {
-                if let prefill, rawPhone.isEmpty {
-                    rawPhone = prefill.phone
-                    name = prefill.name
-                }
-            }
             .task {
                 if reduceMotion { revealed = true } else {
                     try? await Task.sleep(for: .milliseconds(100))
                     withAnimation { revealed = true }
                 }
-                guard prefill == nil else {return }
                 try? await Task.sleep(for: .milliseconds(250))
                 focus = .phone
             }

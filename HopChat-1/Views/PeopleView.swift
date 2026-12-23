@@ -104,9 +104,6 @@ struct PeopleView: View {
     @State private var searchText = ""
     @State private var selectedContact: Contact?
     @State private var showAddByNumber = false
-    @State private var showImportPicker = false
-    @State private var importedContact: ImportedContact?
-    @State private var prefill: ContactPrefill?
     @State private var showBlocked = false
     @AppStorage(AppConfig.Keys.peopleSort) private var sortRaw = PeopleSort.name.rawValue
 
@@ -190,7 +187,6 @@ struct PeopleView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        prefill = nil
                         showAddByNumber = true
                     } label: {
                     Image(systemName: "plus")
@@ -203,24 +199,7 @@ struct PeopleView: View {
                 ContactDetailSheet(contact: contact)
             }
             .sheet(isPresented: $showAddByNumber) {
-                ContactAddView(prefill: prefill)
-            }
-            .contactPicker(isPresented: $showImportPicker) { picked in
-                guard let picked else { return }
-                if picked.numbers.count == 1 {
-                    prefill = ContactPrefill(phone: picked.numbers[0], name: picked.name)
-                    showAddByNumber = true
-                } else if picked.numbers.count > 1 {
-                    importedContact = picked
-                }
-            }
-            .sheet(item: $importedContact) { picked in
-                ContactNumberChooser(contact: picked) { number in
-                    importedContact = nil
-                    guard let number else { return }
-                    prefill = ContactPrefill(phone: number, name: picked.name)
-                    showAddByNumber = true
-                }
+                ContactAddView()
             }
         }
     }
