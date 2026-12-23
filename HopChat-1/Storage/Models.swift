@@ -184,6 +184,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
     /// the file. Nil for messages saved before this was recorded.
     var imageWidth: Int? = nil
     var imageHeight: Int? = nil
+    var waitingFor: [String]? = nil
 
     init(id: String = UUID().uuidString,
          conversationID: String,
@@ -233,7 +234,12 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
         guard let imageWidth, let imageHeight, imageWidth > 0, imageHeight > 0 else { return nil }
         return CGSize(width: imageWidth, height: imageHeight)
     }
-
+    
+    var needsSending: Bool {
+        guard isFromMe, !isDeleted, status != .failed else { return false }
+        return status == .pending || waitingFor?.isEmpty == false
+    }
+    
     /// Counts toward an unread badge.
     var isUnreadIncoming: Bool { !isFromMe && !isRead && !isDeleted }
 
@@ -242,7 +248,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
     func remapped(toConversation newConversationID: String,
                   replacing oldPhone: String,
                   with newPhone: String) -> StoredMessage {
-        StoredMessage(id: id,
+        var copy = StoredMessage(id: id,
                       conversationID: newConversationID,
                       fromPhone: fromPhone == oldPhone ? newPhone : fromPhone,
                       toPhone: toPhone == oldPhone ? newPhone : toPhone,
@@ -261,7 +267,19 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
                       replyToID: replyToID,
                       route: route,
                       imageSize: imageSize)
+        copy.waitingFor = waitingFor?.map { $0 == oldPhone ? newPhone : $0}
+        return copy
     }
+}
+
+// MARK: – Pending Update
+
+nonisolated struct PendingUpdate: Codable, Identifiable, Sendable{
+    let id: String
+    let payload: ChatPayload
+    let createdAt: Date
+    var waitingFor: [String]
+    var sentOverMesh: [String] = []
 }
 
 // MARK: - File protection

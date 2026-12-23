@@ -232,6 +232,8 @@ final class KademliaService: ObservableObject {
     /// the relay instead of waiting out the LAN timeout every time. Cleared as
     /// soon as the peer is heard from again.
     private var lanSilentUntil: [String: Date] = [:]
+    
+    private var noAccountUntil: [String: Date] = [:]
     /// phone → where that contact said it can be reached across the internet.
     private var directCandidates: [String: DirectCandidate] = [:]
     /// phone → the addresses we last told them about, so an unchanged address
@@ -277,7 +279,11 @@ final class KademliaService: ObservableObject {
     private var now: Date { clock() }
 
     // MARK: - Lifecycle
-
+    
+    private func hasNoAccount(_ phone: String) -> Bool {
+        (noAccountUntil[phone] ?? .distantPast) > now
+    }
+    
     func start() async {
         guard !isRunning else { return }
 
@@ -481,6 +487,7 @@ final class KademliaService: ObservableObject {
             }
             try crypto.setCertificate(certificate)
             myPhone = phone
+            store.replaceNumber(oldPhone, with: myPhone)
             routing = RoutingTable(localID: NodeID.from(phone: phone))
 
             // Tell every contact, carrying the new certificate so they can
@@ -488,10 +495,11 @@ final class KademliaService: ObservableObject {
             let payload = ChatPayload(kind: .numberChange,
                                       newPhone: phone,
                                       newCertificate: certificate.encodedJSON())
-            let contacts = store.contacts.filter { !$0.isBlocked }.map(\.phone)
-            for contact in contacts {
-                _ = await sendPayload(payload, to: contact, envelopeID: UUID().uuidString)
-            }
+            let blocked = store.contacts.filter(\.isBlocked).map(\.phone)
+            let groupMembers = store.groups.filter(\.isActive).flatMap(\.members)
+            let everyone = Set(store.contacts.map(\.phone) + groupMembers).subtracting(blocked)
+            
+            await sendUpdate(payload, to: everyone.sorted())
             Log.net.info("Number change complete from \(PhoneNumber.masked(oldPhone), privacy: .private) to \(PhoneNumber.masked(phone), privacy: .private)")
             await reconnect()
         } catch let error as ServerError {
@@ -683,7 +691,13 @@ final class KademliaService: ObservableObject {
             return
         }
 
-        let recipients = self.recipients(for: conversationID)
+        var recipients = self.recipients(for: conversationID)
+        if isGroup {
+            if let waiting = message.waitingFor {
+                recipients = recipients.filter { waiting.contains($0)}
+            }
+            store.setWaitingFor(recipients, messageID: messageID, conversationID: conversationID)
+        }
         guard !recipients.isEmpty else {
             store.updateStatus(messageID: messageID, conversationID: conversationID, to: .failed)
             return
@@ -699,15 +713,20 @@ final class KademliaService: ObservableObject {
         }
 
         var routes: [MessageRoute] = []
+        var reached: [String] = []
         for recipient in recipients {
+            if let groupID, isMissingInvite(recipient, groupID: groupID) { continue }
             if let route = await sendPayload(payload, to: recipient, envelopeID: messageID) {
                 routes.append(route)
+                if route != .mesh { reached.append(recipient) }
                 if !isGroup {
                     Task { [weak self] in await self?.announceProfileIfNeeded(to: recipient) }
                 }
             }
         }
-
+        
+        store.markReached(reached, messageID: messageID, conversationID: conversationID)
+        
         if let best = routes.max(by: { $0.precedence < $1.precedence }) {
             store.updateStatus(messageID: messageID, conversationID: conversationID, to: .sent)
             store.setRoute(best, messageID: messageID, conversationID: conversationID)
@@ -802,6 +821,7 @@ final class KademliaService: ObservableObject {
 
         // 5. Encrypted store-and-forward relay. Only a message or a photo
         //    rings their phone; receipts and updates wait for the next open.
+        guard !hasNoAccount(phone) else { return nil }
         do {
             try await server.deposit(envelope, notify: payload.isStoredMessage)
             setOnline()
@@ -886,13 +906,14 @@ final class KademliaService: ObservableObject {
             $0.isOnline() && $0.certificateJSON == pinned?.encodedJSON()
         } ?? false
 
-        if !force, let pinned, isFresh || provenOnLAN || !pathSatisfied,
+        if !force, let pinned, isFresh || provenOnLAN || !pathSatisfied || hasNoAccount(phone),
            pinned.isValid(serverKeyBase64: server.serverKeyBase64, now: now) {
             return pinned
         }
-
+        if !force, hasNoAccount(phone) { return nil }
         do {
             guard let fetched = try await server.lookupCertificate(phone: phone) else {
+                noAccountUntil[phone] = now.addingTimeInterval(3600)
                 // Not registered. Fall back to a still-valid pin if we have one.
                 if let pinned, pinned.isValid(serverKeyBase64: server.serverKeyBase64, now: now) { return pinned }
                 return nil
@@ -903,6 +924,7 @@ final class KademliaService: ObservableObject {
                 return nil
             }
             certificateRefreshedAt[phone] = now
+            noAccountUntil[phone] = nil
             return applyTrust(fetched, for: phone)
         } catch {
             Log.net.debug("Certificate lookup failed: \(String(describing: error), privacy: .public)")
@@ -1236,6 +1258,7 @@ final class KademliaService: ObservableObject {
         }
 
         lastHeardFrom[sender] = now
+        noAccountUntil[sender] = nil
         updatePresence()
 
         let route: MessageRoute = viaAware ? .nearby : (viaLAN ? .direct : (viaMesh ? .mesh : .relay))
@@ -1533,6 +1556,7 @@ final class KademliaService: ObservableObject {
         for id in payload.refIDs ?? [] {
             // `updateStatus` never downgrades.
             store.updateStatus(messageID: id, conversationID: conversationID, to: status)
+            store.markReached([sender], messageID: id, conversationID: conversationID)
         }
     }
 
@@ -1612,12 +1636,16 @@ final class KademliaService: ObservableObject {
             Log.crypto.error("Number change dropped: signing key does not match the pinned one")
             return
         }
-
-        trust.migratePin(from: sender, to: newPhone)
+        
+        for oldPhone in trust.numbers(withKey: newCert.signingKey) where oldPhone != newPhone{
+            trust.migratePin(from: oldPhone, to: newPhone)
+            store.renameConversation(from: oldPhone, to: newPhone)
+            certificateRefreshedAt[oldPhone] = nil
+        }
+       
         trust.updatePinnedCertificate(newCert)
-        store.renameConversation(from: sender, to: newPhone)
         certificateRefreshedAt[newPhone] = now
-        certificateRefreshedAt[sender] = nil
+    
         Log.net.info("Contact migrated to a new number")
     }
 
@@ -1718,11 +1746,49 @@ final class KademliaService: ObservableObject {
         let payload = ChatPayload(kind: .deleteForEveryone,
                                   refIDs: [messageID],
                                   groupID: ConversationStore.groupID(from: conversationID))
-        for recipient in recipients(for: conversationID) {
-            _ = await sendPayload(payload, to: recipient, envelopeID: UUID().uuidString)
+
+        await sendUpdate(payload, to:recipients(for: conversationID))
+    }
+    
+    private func isMissingInvite(_ phone: String, groupID: String) -> Bool {
+        store.pendingUpdates.contains {
+            update in ( update.payload.kind == .numberChange || (update.payload.kind == .groupCreate
+            && update.payload.groupID == groupID))
+            && update.waitingFor.contains(phone)
+            && (pathSatisfied || !update.sentOverMesh.contains(phone))
         }
     }
+    
+    private func sendUpdate(_ payload: ChatPayload, to phones: [String]) async {
+        let others = phones.filter { $0 != myPhone}
+        guard !others.isEmpty else { return }
+        store.addPendingUpdate(PendingUpdate(id: UUID().uuidString,
+            payload: payload,
+            createdAt: now,
+            waitingFor: others))
+        await sendPendingUpdates(to: others)
+    }
 
+    private func sendPendingUpdates(to phones: [String]? = nil) async {
+        var stuck: Set<String> = []
+        for update in store.pendingUpdates {
+            if now.timeIntervalSince(update.createdAt) > 7 * 86_400 {
+                store.removePendingUpdate(update.id)
+                continue
+            }
+            for phone in update.waitingFor where !stuck.contains(phone){
+                if let phones, !phones.contains(phone) { continue }
+                if !pathSatisfied, update.sentOverMesh.contains(phone) { continue }
+                
+                switch await sendPayload(update.payload, to: phone, envelopeID: update.id) {
+                case nil: stuck.insert(phone)
+                case .mesh: store.markUpdate(update.id, sentOverMeshTo: phone)
+                default: store.markUpdate(update.id, reached: phone)
+                }
+            
+            }
+        }
+    }
     func retry(messageID: String, conversationID: String) async {
         // `.failed → .pending` is the one allowed downgrade.
         store.updateStatus(messageID: messageID, conversationID: conversationID, to: .pending)
@@ -1745,7 +1811,9 @@ final class KademliaService: ObservableObject {
                               involving phone: String? = nil,
                               ignoringBackoff: Bool = false) async {
         guard isRegistered else { return }
+        await sendPendingUpdates()
         var pending = store.pendingOutgoing()
+        if !pathSatisfied { pending.removeAll { $0.route == .mesh}}
         if let conversationID {
             pending = pending.filter { $0.conversationID == conversationID }
         }
@@ -1756,9 +1824,14 @@ final class KademliaService: ObservableObject {
 
         for message in pending {
             if now.timeIntervalSince(message.timestamp) > 7 * 86_400 {
-                store.updateStatus(messageID: message.id,
-                                   conversationID: message.conversationID,
-                                   to: .failed)
+                if message.status == .pending {
+                    store.updateStatus(messageID: message.id,
+                                       conversationID: message.conversationID,
+                                       to: .failed)
+                } else{
+                    store.setWaitingFor([], messageID: message.id, conversationID: message.conversationID)
+                }
+                
                 continue
             }
             // Backoff per message: 30 s, 1 m, 2 m … capped at 1 h.
@@ -1825,9 +1898,7 @@ final class KademliaService: ObservableObject {
            let jpeg = try? Data(contentsOf: store.avatarURL(filename)) {
             var payload = groupPayload(group, kind: .groupUpdate)
             payload.avatarJPEGBase64 = jpeg.base64EncodedString()
-            for phone in newcomers {
-                _ = await sendPayload(payload, to: phone, envelopeID: UUID().uuidString)
-            }
+            await sendUpdate(payload, to:newcomers.sorted())
         }
     }
 
@@ -1843,7 +1914,7 @@ final class KademliaService: ObservableObject {
             // Tell the removed member too, so their copy goes inactive.
             var payload = groupPayload(group, kind: .groupUpdate)
             payload.groupMembers = group.members
-            _ = await sendPayload(payload, to: normalized, envelopeID: UUID().uuidString)
+            await sendUpdate(payload, to: [normalized])
         }
     }
     
@@ -1855,9 +1926,7 @@ final class KademliaService: ObservableObject {
         var payload = groupPayload(group, kind: .groupUpdate)
         // "" tells members the photo was removed; nil would mean "unchanged".
         payload.avatarJPEGBase64 = jpeg?.base64EncodedString() ?? ""
-        for member in group.members where member != myPhone {
-            _ = await sendPayload(payload, to: member, envelopeID: UUID().uuidString)
-        }
+        await sendUpdate(payload, to:group.members)
     }
 
     func leaveGroup(_ groupID: String, keepHistory: Bool) async {
@@ -1873,9 +1942,7 @@ final class KademliaService: ObservableObject {
         }
 
         let payload = ChatPayload(kind: .groupLeave, groupID: groupID)
-        for member in others {
-            _ = await sendPayload(payload, to: member, envelopeID: UUID().uuidString)
-        }
+        await sendUpdate(payload, to:others)
     }
 
     private func requireAdminGroup(_ groupID: String) throws -> ChatGroup {
@@ -1897,10 +1964,7 @@ final class KademliaService: ObservableObject {
                                 kind: ChatPayload.Kind,
                                 to explicit: [String]? = nil) async {
         let payload = groupPayload(group, kind: kind)
-        let targets = (explicit ?? group.members).filter { $0 != myPhone }
-        for member in Set(targets) {
-            _ = await sendPayload(payload, to: member, envelopeID: UUID().uuidString)
-        }
+        await sendUpdate(payload, to:explicit ?? group.members)
     }
 
     // MARK: - Profile
@@ -2608,7 +2672,7 @@ final class KademliaService: ObservableObject {
 
         relayBackoff.reset()
         wakeRelayLoop()
-        await retryPending()
+        await retryPending(ignoringBackoff: true)
     }
 
     // MARK: - Direct over the internet (contract §10)
