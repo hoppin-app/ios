@@ -22,22 +22,22 @@ import os
 
 @MainActor
 final class ConversationStore: ObservableObject {
-
+    
     // MARK: - Shared
-
+    
     static let shared = ConversationStore(directory: ConversationStore.defaultDirectory)
-
+    
     nonisolated static var defaultDirectory: URL {
         let base = (try? FileManager.default.url(for: .applicationSupportDirectory,
                                                  in: .userDomainMask,
                                                  appropriateFor: nil,
                                                  create: true))
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        ?? URL(fileURLWithPath: NSTemporaryDirectory())
         return base.appendingPathComponent("hoppin", isDirectory: true)
     }
-
+    
     // MARK: - Published state
-
+    
     /// Hidden only while multi-selecting chats. Pushed screens cover the bar
     /// on their own, since it's attached to each tab's root screen.
     @Published private(set) var showTabBar: Bool = true
@@ -48,9 +48,9 @@ final class ConversationStore: ObservableObject {
     /// conversationID → messages sorted ascending by timestamp
     @Published private(set) var messages: [String: [StoredMessage]] = [:]
     @Published private(set) var totalUnreadCount: Int = 0
-
+    
     // MARK: - Storage plumbing
-
+    
     let directory: URL
     private let media: MediaStore
     private let writer: StoreWriter
@@ -59,28 +59,28 @@ final class ConversationStore: ObservableObject {
     private let fm = FileManager.default
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
-
+    
     private var unreadCounts: [String: Int] = [:]
     /// envelope id → first-seen time (unix seconds)
     private var seenEnvelopes: [String: Int64] = [:]
-
+    
     private var versionCounter: UInt64 = 0
     private var writeChain: Task<Void, Never>?
-
+    
     private static let seenTTL: TimeInterval = 30 * 24 * 60 * 60
     private static let seenCap = 50_000
-
+    
     private var contactsURL: URL { directory.appendingPathComponent("contacts.json") }
     private var groupsURL: URL { directory.appendingPathComponent("groups.json") }
     private var seenURL: URL { directory.appendingPathComponent("seen.json") }
     private var threadsDirectory: URL { directory.appendingPathComponent("threads", isDirectory: true) }
-
+    
     private func threadURL(_ conversationID: String) -> URL {
         threadsDirectory.appendingPathComponent("\(MediaStore.sha256Hex(conversationID)).json")
     }
-
+    
     // MARK: - Init
-
+    
     init(directory: URL,
          legacyDefaults: UserDefaults? = .standard,
          debounce: Duration = .milliseconds(150),
@@ -90,13 +90,13 @@ final class ConversationStore: ObservableObject {
         self.media = MediaStore(root: directory)
         self.writer = StoreWriter(debounce: debounce)
         self.now = now
-
+        
         prepareDirectories()
         migrateLegacyIfNeeded()
         loadFromDisk()
         recomputeUnread()
     }
-
+    
     private func prepareDirectories() {
         for dir in [directory, threadsDirectory] {
             guard !fm.fileExists(atPath: dir.path) else { continue }
@@ -111,7 +111,7 @@ final class ConversationStore: ObservableObject {
         media.ensureDirectories()
         excludeFromBackup()
     }
-
+    
     private func excludeFromBackup() {
         var url = directory
         var values = URLResourceValues()
@@ -119,32 +119,32 @@ final class ConversationStore: ObservableObject {
         do { try url.setResourceValues(values) }
         catch { Log.store.error("could not exclude store from backup: \(String(describing: error), privacy: .public)") }
     }
-
+    
     // MARK: - Tab bar
-
+    
     func setSelectingChats(_ selecting: Bool) {
         isSelectingChats = selecting
         refreshTabBar()
     }
-
+    
     private func refreshTabBar() {
         let show = !isSelectingChats
         if showTabBar != show { showTabBar = show }
     }
-
+    
     // MARK: - Conversation identity
-
+    
     /// A 1:1 conversation is identified by the peer's phone number.
     nonisolated static func conversationID(peer phone: String) -> String { phone }
     nonisolated static func conversationID(group id: String) -> String { "group:" + id }
     nonisolated static func groupID(from conversationID: String) -> String? {
         conversationID.hasPrefix("group:")
-            ? String(conversationID.dropFirst("group:".count))
-            : nil
+        ? String(conversationID.dropFirst("group:".count))
+        : nil
     }
-
+    
     // MARK: - Loading
-
+    
     private func loadFromDisk() {
         if let data = try? Data(contentsOf: contactsURL) {
             if let decoded = try? decoder.decode([Contact].self, from: data) {
@@ -165,7 +165,7 @@ final class ConversationStore: ObservableObject {
             seenEnvelopes = decoded
             pruneSeen(persist: false)
         }
-
+        
         // Threads are small JSON files; load them eagerly. The conversationID is
         // recovered from the messages themselves (filenames are hashed).
         guard let entries = try? fm.contentsOfDirectory(at: threadsDirectory,
@@ -180,26 +180,26 @@ final class ConversationStore: ObservableObject {
             messages[cid] = thread.sorted { $0.timestamp < $1.timestamp }
         }
     }
-
+    
     // MARK: - Legacy migration
-
+    
     private func migrateLegacyIfNeeded() {
         guard let defaults = legacyDefaults, LegacyMigration.hasLegacyData(in: defaults) else { return }
-
+        
         // Never clobber v2 data: if it already exists, just drop the stale keys.
         let hasV2 = fm.fileExists(atPath: contactsURL.path)
-            || ((try? fm.contentsOfDirectory(atPath: threadsDirectory.path))?.isEmpty == false)
+        || ((try? fm.contentsOfDirectory(atPath: threadsDirectory.path))?.isEmpty == false)
         guard !hasV2 else {
             LegacyMigration.removeLegacyKeys(from: defaults)
             return
         }
-
+        
         let imported = LegacyMigration.importLegacy(from: defaults)
         guard !imported.isEmpty else {
             LegacyMigration.removeLegacyKeys(from: defaults)
             return
         }
-
+        
         // Written synchronously so the keys are only dropped once the data is safe.
         do {
             if !imported.contacts.isEmpty {
@@ -217,19 +217,19 @@ final class ConversationStore: ObservableObject {
         LegacyMigration.removeLegacyKeys(from: defaults)
         Log.store.info("migrated \(imported.contacts.count) contacts and \(imported.threads.count) threads from legacy storage")
     }
-
+    
     // MARK: - Persistence
-
+    
     private enum PendingOp: Sendable {
         case write(Data)
         case delete
     }
-
+    
     private func nextVersion() -> UInt64 {
         versionCounter &+= 1
         return versionCounter
     }
-
+    
     private func enqueue(_ op: PendingOp, to url: URL) {
         let version = nextVersion()
         let writer = self.writer
@@ -242,16 +242,16 @@ final class ConversationStore: ObservableObject {
             }
         }
     }
-
+    
     private func persist<T: Encodable>(_ value: T, to url: URL) {
         do { enqueue(.write(try encoder.encode(value)), to: url) }
         catch { Log.store.error("encode failed for \(url.lastPathComponent, privacy: .public)") }
     }
-
+    
     private func persistContacts() { persist(contacts, to: contactsURL) }
     private func persistGroups() { persist(groups, to: groupsURL) }
     private func persistSeen() { persist(seenEnvelopes, to: seenURL) }
-
+    
     /// Writes only the touched thread (or removes the file when the thread is gone).
     private func persistThread(_ conversationID: String) {
         if let thread = messages[conversationID], !thread.isEmpty {
@@ -260,7 +260,7 @@ final class ConversationStore: ObservableObject {
             enqueue(.delete, to: threadURL(conversationID))
         }
     }
-
+    
     /// Awaits every pending write. Tests and app-background hooks use this.
     func flush() async {
         flushSeen()
@@ -268,13 +268,13 @@ final class ConversationStore: ObservableObject {
         _ = await chain?.value
         await writer.flush()
     }
-
+    
     // MARK: - Contacts
-
+    
     func contact(for phone: String) -> Contact? {
         contacts.first { $0.phone == phone }
     }
-
+    
     func addContact(_ c: Contact) {
         guard !contacts.contains(where: { $0.phone == c.phone }) else { return }
         contacts.append(c)
@@ -287,13 +287,13 @@ final class ConversationStore: ObservableObject {
         contacts[idx].phoneBookName = name
         persistContacts()
     }
-
+    
     func renameContact(phone: String, newName: String) {
         guard let idx = contacts.firstIndex(where: { $0.phone == phone }) else { return }
         contacts[idx].name = newName
         persistContacts()
     }
-
+    
     @discardableResult
     func savePendingContact(phone: String, name: String?) -> Contact? {
         guard let idx = contacts.firstIndex(where: { $0.phone == phone }),
@@ -303,7 +303,7 @@ final class ConversationStore: ObservableObject {
         persistContacts()
         return contacts[idx]
     }
-
+    
     func setProfile(phone: String, profileName: String?, avatarJPEG: Data?) {
         guard let idx = contacts.firstIndex(where: { $0.phone == phone }) else { return }
         var changed = false
@@ -345,7 +345,7 @@ final class ConversationStore: ObservableObject {
         }
         persistGroups()
     }
-
+    
     /// Removing a contact optionally removes the conversation *and its media* —
     /// the v1 UI promised this and never did it.
     func removeContact(phone: String, deleteMessages: Bool) {
@@ -360,7 +360,7 @@ final class ConversationStore: ObservableObject {
             recomputeUnread()
         }
     }
-
+    
     func setBlocked(_ phone: String, _ blocked: Bool) {
         guard let idx = contacts.firstIndex(where: { $0.phone == phone }) else {
             // Allow blocking someone who is not in the address book.
@@ -375,11 +375,11 @@ final class ConversationStore: ObservableObject {
         persistContacts()
         recomputeUnread()
     }
-
+    
     func isBlocked(_ phone: String) -> Bool {
         contact(for: phone)?.isBlocked ?? false
     }
-
+    
     func updateLAN(phone: String, ip: String?, port: UInt16?) {
         guard let idx = contacts.firstIndex(where: { $0.phone == phone }) else { return }
         guard contacts[idx].lanIP != ip || contacts[idx].lanPort != port else { return }
@@ -387,9 +387,9 @@ final class ConversationStore: ObservableObject {
         contacts[idx].lanPort = port
         persistContacts()
     }
-
+    
     // MARK: - Groups
-
+    
     func upsertGroup(_ g: ChatGroup) {
         var g = g
         if let idx = groups.firstIndex(where: { $0.id == g.id }) {
@@ -405,13 +405,13 @@ final class ConversationStore: ObservableObject {
         persistGroups()
         recomputeUnread()
     }
-
+    
     func group(id: String) -> ChatGroup? {
         groups.first { $0.id == id }
     }
-
+    
     // MARK: - Per-chat translation
-
+    
     /// Target language for auto-translating this conversation, or nil when off.
     func translateLanguage(for conversationID: String) -> String? {
         if let gid = ConversationStore.groupID(from: conversationID) {
@@ -419,7 +419,7 @@ final class ConversationStore: ObservableObject {
         }
         return contact(for: conversationID)?.translateLanguage
     }
-
+    
     func setTranslateLanguage(_ language: String?, for conversationID: String) {
         if let gid = ConversationStore.groupID(from: conversationID) {
             guard let idx = groups.firstIndex(where: { $0.id == gid }),
@@ -438,16 +438,16 @@ final class ConversationStore: ObservableObject {
             persistContacts()
         }
     }
-
+    
     // MARK: - Archive
-
+    
     func isArchived(_ conversationID: String) -> Bool {
         if let gid = ConversationStore.groupID(from: conversationID) {
             return group(id: gid)?.isArchived ?? false
         }
         return contact(for: conversationID)?.isArchived ?? false
     }
-
+    
     /// Archives or unarchives several conversations with one write per file.
     func setArchived(_ archived: Bool, for conversationIDs: [String]) {
         var contactsChanged = false
@@ -473,7 +473,7 @@ final class ConversationStore: ObservableObject {
         if contactsChanged { persistContacts() }
         if groupsChanged { persistGroups() }
     }
-
+    
     /// Drops every translation in a thread (auto-translate turned off or
     /// switched to another language).
     func clearTranslations(in conversationID: String) {
@@ -483,9 +483,9 @@ final class ConversationStore: ObservableObject {
         messages[conversationID] = thread
         persistThread(conversationID)
     }
-
+    
     // MARK: - Messages
-
+    
     @discardableResult
     func appendMessage(_ m: StoredMessage) -> Bool {
         var thread = messages[m.conversationID] ?? []
@@ -497,7 +497,7 @@ final class ConversationStore: ObservableObject {
         persistThread(m.conversationID)
         return true
     }
-
+    
     /// Status never downgrades; `.failed → .pending` is allowed for manual retry.
     func updateStatus(messageID: String, conversationID: String, to status: MessageStatus) {
         mutate(messageID: messageID, conversationID: conversationID) { msg in
@@ -506,7 +506,7 @@ final class ConversationStore: ObservableObject {
             return true
         }
     }
-
+    
     func recordAttempt(messageID: String, conversationID: String) {
         let stamp = now()
         mutate(messageID: messageID, conversationID: conversationID) { msg in
@@ -515,7 +515,25 @@ final class ConversationStore: ObservableObject {
             return true
         }
     }
-
+    
+    func setWaitingFor(_ phones: [String], messageID: String, conversationID: String) {
+        mutate(messageID: messageID, conversationID: conversationID)
+        { msg in guard msg.waitingFor != phones else { return false }
+            msg.waitingFor = phones
+            return true
+        }
+    }
+    
+    func markReached(_ phones: [String], messageID: String, conversationID: String) {
+        mutate(messageID: messageID, conversationID: conversationID)
+        { msg in guard let waiting = msg.waitingFor else { return false }
+            let left = waiting.filter { !phones.contains($0)}
+            guard left != waiting else { return false }
+            msg.waitingFor = left
+            return true
+        }
+    }
+    
     /// Records how a message travelled. A route never downgrades: direct beats
     /// mesh beats relay (a group message may use several, and a mesh copy is
     /// re-sent through the relay once there is internet again).
@@ -599,7 +617,7 @@ final class ConversationStore: ObservableObject {
     func pendingOutgoing() -> [StoredMessage] {
         messages.values
             .flatMap { $0 }
-            .filter { $0.isFromMe && $0.status == .pending && !$0.isDeleted }
+            .filter { $0.needsSending}
             .sorted { $0.timestamp < $1.timestamp }
     }
 

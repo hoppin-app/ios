@@ -184,6 +184,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
     /// the file. Nil for messages saved before this was recorded.
     var imageWidth: Int? = nil
     var imageHeight: Int? = nil
+    var waitingFor: [String]? = nil
 
     init(id: String = UUID().uuidString,
          conversationID: String,
@@ -233,7 +234,12 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
         guard let imageWidth, let imageHeight, imageWidth > 0, imageHeight > 0 else { return nil }
         return CGSize(width: imageWidth, height: imageHeight)
     }
-
+    
+    var needsSending: Bool {
+        guard isFromMe, !isDeleted, status != .failed else { return false }
+        return status == .pending || waitingFor?.isEmpty == false
+    }
+    
     /// Counts toward an unread badge.
     var isUnreadIncoming: Bool { !isFromMe && !isRead && !isDeleted }
 

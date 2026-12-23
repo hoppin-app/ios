@@ -683,7 +683,13 @@ final class KademliaService: ObservableObject {
             return
         }
 
-        let recipients = self.recipients(for: conversationID)
+        var recipients = self.recipients(for: conversationID)
+        if isGroup {
+            if let waiting = message.waitingFor {
+                recipients = recipients.filter { waiting.contains($0)}
+            }
+            store.setWaitingFor(recipients, messageID: messageID, conversationID: conversationID)
+        }
         guard !recipients.isEmpty else {
             store.updateStatus(messageID: messageID, conversationID: conversationID, to: .failed)
             return
@@ -699,15 +705,19 @@ final class KademliaService: ObservableObject {
         }
 
         var routes: [MessageRoute] = []
+        var reached: [String] = []
         for recipient in recipients {
             if let route = await sendPayload(payload, to: recipient, envelopeID: messageID) {
                 routes.append(route)
+                if route != .mesh { reached.append(recipient) }
                 if !isGroup {
                     Task { [weak self] in await self?.announceProfileIfNeeded(to: recipient) }
                 }
             }
         }
-
+        
+        store.markReached(reached, messageID: messageID, conversationID: conversationID)
+        
         if let best = routes.max(by: { $0.precedence < $1.precedence }) {
             store.updateStatus(messageID: messageID, conversationID: conversationID, to: .sent)
             store.setRoute(best, messageID: messageID, conversationID: conversationID)
@@ -1533,6 +1543,7 @@ final class KademliaService: ObservableObject {
         for id in payload.refIDs ?? [] {
             // `updateStatus` never downgrades.
             store.updateStatus(messageID: id, conversationID: conversationID, to: status)
+            store.markReached([sender], messageID: id, conversationID: conversationID)
         }
     }
 
@@ -1746,6 +1757,7 @@ final class KademliaService: ObservableObject {
                               ignoringBackoff: Bool = false) async {
         guard isRegistered else { return }
         var pending = store.pendingOutgoing()
+        if !pathSatisfied { pending.removeAll { $0.route == .mesh}}
         if let conversationID {
             pending = pending.filter { $0.conversationID == conversationID }
         }
@@ -1756,9 +1768,14 @@ final class KademliaService: ObservableObject {
 
         for message in pending {
             if now.timeIntervalSince(message.timestamp) > 7 * 86_400 {
-                store.updateStatus(messageID: message.id,
-                                   conversationID: message.conversationID,
-                                   to: .failed)
+                if message.status == .pending {
+                    store.updateStatus(messageID: message.id,
+                                       conversationID: message.conversationID,
+                                       to: .failed)
+                } else{
+                    store.setWaitingFor([], messageID: message.id, conversationID: message.conversationID)
+                }
+                
                 continue
             }
             // Backoff per message: 30 s, 1 m, 2 m … capped at 1 h.
