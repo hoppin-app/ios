@@ -19,14 +19,14 @@ struct SettingsAwareDevView: View {
     var body: some View {
         Form {
             Section {
-                DevicePairingView(.wifiAware(.connecting(to: .pocService, from: .selected([])))){
+                DevicePairingView(.wifiAware(.connecting(to: .hoppin, from: .selected([])))){
                     Label("Be found", systemImage: "antenna.radiowaves.left.and.right")
                 }fallback: {
                     Text("Wi-Fi Aware (NAN) isn't supported on this iPhone")
                 }
                 
                 
-                DevicePicker(.wifiAware(.connecting(to: .selected([]), from: .pocService)))
+                DevicePicker(.wifiAware(.connecting(to: .selected([]), from: .hoppin)))
                 { endpoint in
                     print("Paired with \(endpoint)")   // runs after you pick a phone
                 }

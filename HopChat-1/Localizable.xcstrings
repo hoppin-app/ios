@@ -1794,7 +1794,7 @@
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bloqueadas nos Ajustes do iOS"
+            "value" : "Bloqueadas nas Definições do iOS"
           }
         }
       }
@@ -4103,7 +4103,7 @@
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O hoppin precisa de autorização para adicionar fotografias. Ative-a nos Ajustes."
+            "value" : "O hoppin precisa de autorização para adicionar fotografias. Ative-a nas Definições."
           }
         }
       }
@@ -4470,7 +4470,7 @@
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O iOS está a bloquear as notificações do hoppin, por isso os interruptores abaixo não têm efeito até que as permita nos Ajustes."
+            "value" : "O iOS está a bloquear as notificações do hoppin, por isso os interruptores abaixo não têm efeito até que as permita nas Definições."
           }
         }
       }
@@ -6255,7 +6255,7 @@
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abrir os Ajustes do iOS"
+            "value" : "Abrir as Definições do iOS"
           }
         }
       }
@@ -6272,7 +6272,7 @@
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abrir os Ajustes"
+            "value" : "Abrir as Definições"
           }
         }
       }
@@ -6357,7 +6357,7 @@
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abre os Ajustes, onde pode voltar a ativar as notificações do hoppin"
+            "value" : "Abre as Definições, onde pode voltar a ativar as notificações do hoppin"
           }
         }
       }
@@ -9600,7 +9600,7 @@
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este dispositivo não tem código nem biometria configurados, por isso o bloqueio da app não pode ser usado. Defina primeiro um código nos Ajustes."
+            "value" : "Este dispositivo não tem código nem biometria configurados, por isso o bloqueio da app não pode ser usado. Defina primeiro um código nas Definições."
           }
         }
       }
@@ -10132,7 +10132,7 @@
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ative o acesso à câmara para o hoppin nos Ajustes para ler um código de verificação, ou compare os dígitos em voz alta."
+            "value" : "Ative o acesso à câmara para o hoppin nas Definições para ler um código de verificação, ou compare os dígitos em voz alta."
           }
         }
       }

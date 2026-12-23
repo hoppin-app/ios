@@ -84,7 +84,7 @@
 	</array>
 	<key>WiFiAwareServices</key>
 	<dict>
-		<key>_hoppin-poc._udp</key>
+		<key>_hoppin._tcp</key>
 		<dict>
 			<key>Publishable</key>
 			<dict/>

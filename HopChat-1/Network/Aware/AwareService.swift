@@ -7,12 +7,14 @@
 
 import WiFiAware
 
-let awareServiceName = "_hoppin-poc._udp"
+/// Must match the key under `WiFiAwareServices` in Info.plist, or the lookups
+/// below crash. Two phones only find each other if both use the same name.
+let awareServiceName = "_hoppin._tcp"
 
 
 @available(iOS 26, *)
 extension WAPublishableService {
-    static var pocService: WAPublishableService {
+    static var hoppin: WAPublishableService {
         allServices[awareServiceName]!
     }
 }
@@ -20,7 +22,7 @@ extension WAPublishableService {
 
 @available(iOS 26, *)
 extension WASubscribableService {
-    static var pocService: WASubscribableService {
+    static var hoppin: WASubscribableService {
         allServices[awareServiceName]!
     }
 }

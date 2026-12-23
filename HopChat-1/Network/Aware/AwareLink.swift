@@ -55,7 +55,7 @@ final class AwareLink {
         let parameters = makeParameters()
         start("Listening (\(modeName))") {
             let listener = try NetworkListener(
-                for: .wifiAware(.connecting(to: .pocService, from: .allPairedDevices, datapath: datapath)),
+                for: .wifiAware(.connecting(to: .hoppin, from: .allPairedDevices, datapath: datapath)),
                 using: parameters
             )
             try await listener.run { connection in
@@ -74,7 +74,7 @@ final class AwareLink {
         start("Connecting (\(modeName))") {
             while !Task.isCancelled {
                 let browser = NetworkBrowser(
-                    for: .wifiAware(.connecting(to: .allPairedDevices, from: .pocService))
+                    for: .wifiAware(.connecting(to: .allPairedDevices, from: .hoppin))
                 )
                 let endpoint = try await browser.run { found in
                     if let first = found.first { return .finish(first) }
