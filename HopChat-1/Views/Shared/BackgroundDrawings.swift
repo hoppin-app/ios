@@ -142,17 +142,14 @@ final class BackgroundDrawings: ObservableObject {
 // MARK: - Floating layer
 
 /// The drawings, small and faint, drifting behind a screen the way the lava's
-/// blobs do. Motion is a pure function of the clock, so every screen shows the
-/// same frame. Core Animation plays it (see `ClockLayerView`), so it costs
-/// the app nothing per frame. It holds still with Reduce Motion, in Low Power
-/// Mode, or with the Animated background switch off.
+/// blobs do. Motion is a pure function of `BackgroundClock`, so every screen
+/// shows the same frame, and stops and carries on with it. Core Animation
+/// plays it (see `ClockLayerView`), so it costs the app nothing per frame.
 struct FloatingDrawings: View {
 
     @StateObject private var drawings = BackgroundDrawings.shared
-    @AppStorage(AppConfig.Keys.animatedBackground) private var animated = true
+    @StateObject private var clock = BackgroundClock.shared
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     var body: some View {
         let dark = colorScheme == .dark
@@ -165,16 +162,12 @@ struct FloatingDrawings: View {
             if !sprites.isEmpty {
                 FloatingDrawingsLayer(sprites: sprites,
                                       opacity: dark ? 0.4 : 0.32,
-                                      moving: animated && !reduceMotion && !lowPower,
-                                      stillAtStart: !animated)
+                                      moving: clock.isRunning)
             }
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        }
     }
 }
 
@@ -182,12 +175,11 @@ private struct FloatingDrawingsLayer: UIViewRepresentable {
     let sprites: [DrawingSprite]
     let opacity: Float
     let moving: Bool
-    let stillAtStart: Bool
 
     func makeUIView(context: Context) -> FloatingDrawingsView { FloatingDrawingsView() }
 
     func updateUIView(_ view: FloatingDrawingsView, context: Context) {
-        view.update(sprites: sprites, opacity: opacity, moving: moving, stillAtStart: stillAtStart)
+        view.update(sprites: sprites, opacity: opacity, moving: moving)
     }
 }
 
@@ -196,16 +188,13 @@ private struct FloatingDrawingsLayer: UIViewRepresentable {
 private final class FloatingDrawingsView: ClockLayerView {
 
     private var sprites: [DrawingSprite] = []
-    private var stillAtStart = false
     private var spriteLayers: [CALayer] = []
 
-    func update(sprites: [DrawingSprite], opacity: Float, moving: Bool, stillAtStart: Bool) {
+    func update(sprites: [DrawingSprite], opacity: Float, moving: Bool) {
         layer.opacity = opacity
         let changed = sprites.count != self.sprites.count
             || zip(sprites, self.sprites).contains { $0.id != $1.id || $0.image !== $1.image }
-            || stillAtStart != self.stillAtStart
         self.sprites = sprites
-        self.stillAtStart = stillAtStart
         isMoving = moving
         if changed { setNeedsRebuild() }
     }
@@ -214,7 +203,6 @@ private final class FloatingDrawingsView: ClockLayerView {
         spriteLayers.forEach { $0.removeFromSuperlayer() }
         spriteLayers = []
         let side = min(size.width, size.height) * 0.22
-        let still = stillAtStart ? 0 : now
         for sprite in sprites {
             guard sprite.size.width > 0, sprite.size.height > 0 else { continue }
             let fit = side / max(sprite.size.width, sprite.size.height)
@@ -224,8 +212,8 @@ private final class FloatingDrawingsView: ClockLayerView {
             spriteLayer.contents = sprite.image
             spriteLayer.contentsGravity = .resizeAspect
             spriteLayer.bounds = CGRect(x: 0, y: 0, width: sprite.size.width * fit, height: sprite.size.height * fit)
-            spriteLayer.position = CGPoint(x: motion.x.value(at: still), y: motion.y.value(at: still))
-            spriteLayer.transform = CATransform3DMakeRotation(motion.spin.value(at: still), 0, 0, 1)
+            spriteLayer.position = CGPoint(x: motion.x.value(at: now), y: motion.y.value(at: now))
+            spriteLayer.transform = CATransform3DMakeRotation(motion.spin.value(at: now), 0, 0, 1)
             layer.addSublayer(spriteLayer)
             spriteLayers.append(spriteLayer)
 
