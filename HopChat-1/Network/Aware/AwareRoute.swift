@@ -90,7 +90,7 @@ final class AwareRoute {
             while !Task.isCancelled {
                 do {
                     let listener = try NetworkListener(
-                        for: .wifiAware(.connecting(to: .pocService,
+                        for: .wifiAware(.connecting(to: .hoppin,
                                                     from: .allPairedDevices,
                                                     datapath: .realtime)),
                         using: Self.parameters()
@@ -131,7 +131,7 @@ final class AwareRoute {
                         return   // unpaired in Settings
                     }
                     let browser = NetworkBrowser(
-                        for: .wifiAware(.connecting(to: .selected([paired]), from: .pocService))
+                        for: .wifiAware(.connecting(to: .selected([paired]), from: .hoppin))
                     )
                     let endpoint = try await browser.run { found in
                         if let first = found.first { return .finish(first) }

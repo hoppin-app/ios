@@ -71,13 +71,13 @@ struct NearbyPairingSheet: View {
 
     private var tiles: some View {
         HStack(spacing: 12) {
-            DevicePairingView(.wifiAware(.connecting(to: .pocService, from: .selected([])))) {
+            DevicePairingView(.wifiAware(.connecting(to: .hoppin, from: .selected([])))) {
                 tile("Let them find me", symbol: "antenna.radiowaves.left.and.right")
             } fallback: {
                 unsupported
             }
 
-            DevicePicker(.wifiAware(.connecting(to: .selected([]), from: .pocService))) { endpoint in
+            DevicePicker(.wifiAware(.connecting(to: .selected([]), from: .hoppin))) { endpoint in
                 kad.nearbyPaired(device: endpoint.device.id, phone: contact.phone)
             } label: {
                 tile("Find their iPhone", symbol: "magnifyingglass")
