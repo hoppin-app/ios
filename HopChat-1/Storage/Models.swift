@@ -248,7 +248,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
     func remapped(toConversation newConversationID: String,
                   replacing oldPhone: String,
                   with newPhone: String) -> StoredMessage {
-        StoredMessage(id: id,
+        var copy = StoredMessage(id: id,
                       conversationID: newConversationID,
                       fromPhone: fromPhone == oldPhone ? newPhone : fromPhone,
                       toPhone: toPhone == oldPhone ? newPhone : toPhone,
@@ -267,6 +267,8 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
                       replyToID: replyToID,
                       route: route,
                       imageSize: imageSize)
+        copy.waitingFor = waitingFor?.map { $0 == oldPhone ? newPhone : $0}
+        return copy
     }
 }
 

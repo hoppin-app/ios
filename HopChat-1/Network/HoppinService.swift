@@ -487,6 +487,7 @@ final class KademliaService: ObservableObject {
             }
             try crypto.setCertificate(certificate)
             myPhone = phone
+            store.replaceNumber(oldPhone, with: myPhone)
             routing = RoutingTable(localID: NodeID.from(phone: phone))
 
             // Tell every contact, carrying the new certificate so they can
@@ -495,9 +496,8 @@ final class KademliaService: ObservableObject {
                                       newPhone: phone,
                                       newCertificate: certificate.encodedJSON())
             let contacts = store.contacts.filter { !$0.isBlocked }.map(\.phone)
-            for contact in contacts {
-                _ = await sendPayload(payload, to: contact, envelopeID: UUID().uuidString)
-            }
+            
+            await sendUpdate(payload, to: contacts)
             Log.net.info("Number change complete from \(PhoneNumber.masked(oldPhone), privacy: .private) to \(PhoneNumber.masked(phone), privacy: .private)")
             await reconnect()
         } catch let error as ServerError {
@@ -1634,12 +1634,16 @@ final class KademliaService: ObservableObject {
             Log.crypto.error("Number change dropped: signing key does not match the pinned one")
             return
         }
-
-        trust.migratePin(from: sender, to: newPhone)
+        
+        for oldPhone in trust.numbers(withKey: newCert.signingKey) where oldPhone != newPhone{
+            trust.migratePin(from: oldPhone, to: newPhone)
+            store.renameConversation(from: oldPhone, to: newPhone)
+            certificateRefreshedAt[oldPhone] = nil
+        }
+       
         trust.updatePinnedCertificate(newCert)
-        store.renameConversation(from: sender, to: newPhone)
         certificateRefreshedAt[newPhone] = now
-        certificateRefreshedAt[sender] = nil
+    
         Log.net.info("Contact migrated to a new number")
     }
 
@@ -1746,8 +1750,8 @@ final class KademliaService: ObservableObject {
     
     private func isMissingInvite(_ phone: String, groupID: String) -> Bool {
         store.pendingUpdates.contains {
-            update in update.payload.kind == .groupCreate
-            && update.payload.groupID == groupID
+            update in ( update.payload.kind == .numberChange || (update.payload.kind == .groupCreate
+            && update.payload.groupID == groupID))
             && update.waitingFor.contains(phone)
             && (pathSatisfied || !update.sentOverMesh.contains(phone))
         }
@@ -1908,7 +1912,6 @@ final class KademliaService: ObservableObject {
             // Tell the removed member too, so their copy goes inactive.
             var payload = groupPayload(group, kind: .groupUpdate)
             payload.groupMembers = group.members
-            //_ = await sendPayload(payload, to: normalized, envelopeID: UUID().uuidString)
             await sendUpdate(payload, to: [normalized])
         }
     }

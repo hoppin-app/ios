@@ -751,6 +751,7 @@ final class ConversationStore: ObservableObject {
     /// merging into an existing conversation when one is already there.
     func renameConversation(from oldPhone: String, to newPhone: String) {
         guard oldPhone != newPhone, !oldPhone.isEmpty, !newPhone.isEmpty else { return }
+        replaceNumber(oldPhone, with: newPhone)
         let oldCID = ConversationStore.conversationID(peer: oldPhone)
         let newCID = ConversationStore.conversationID(peer: newPhone)
 
@@ -797,6 +798,31 @@ final class ConversationStore: ObservableObject {
         }
     }
 
+    func replaceNumber(_ old: String, with new: String){
+        func swap(_ phones: [String]) -> [String]{
+            phones.contains(new) ? phones.filter { $0 != old}
+            : phones.map { $0 == old ? new : $0 }
+        }
+        for index in groups.indices {
+            groups[index].members = swap(groups[index].members)
+            groups[index].admins = swap(groups[index].admins)
+        }
+        
+        persistGroups()
+        
+        for index in pendingUpdates.indices {
+            pendingUpdates[index].waitingFor = swap(pendingUpdates[index].waitingFor)
+            pendingUpdates[index].waitingFor = swap(pendingUpdates[index].sentOverMesh)
+        }
+        persist(pendingUpdates, to:updatesURL)
+        
+        for (id, thread) in messages {
+            guard thread.contains(where: { $0.fromPhone == old || $0.waitingFor?.contains(old) == true}) else { continue }
+            messages[id] = thread.map { $0.remapped(toConversation: id, replacing: old, with: new)}
+            persistThread(id)
+        }
+    }
+    
     // MARK: - Media
 
     /// Writes a JPEG for a message and returns its filename.
