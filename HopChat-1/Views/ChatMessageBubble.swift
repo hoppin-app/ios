@@ -551,6 +551,10 @@ struct ChatMessageBubble: View {
                          ? String(localized: "Waiting for Wi-Fi or mobile data")
                          : statusDescription(message.status))
         }
+        
+        if message.route == .mesh {
+            parts.append(String(localized: "Sent over Bluetooth"))
+        }
         if message.route == .direct { parts.append(String(localized: "Sent directly")) }
         if message.route == .nearby { parts.append(String(localized: "Sent nearby over Wi-Fi Aware")) }
         return parts.joined(separator: ", ")

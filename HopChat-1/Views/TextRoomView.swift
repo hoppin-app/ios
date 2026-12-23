@@ -620,7 +620,7 @@ struct TextRoomView: View {
             replyPreview: message.replyToID.map { replyPreview(for: $0) },
             showsFooter: showsFooter ?? (message.id == messages.last?.id),
             showsOriginal: showingOriginal.contains(message.id),
-            isOffline: kad.connectionState != .online,
+            isOffline: isOffline,
             onTapImage: { url in
                 if let album, let index = album.urls.firstIndex(of: url) {
                     fullScreenPhotos = PhotoViewerItem(urls: album.urls, startIndex: index,
@@ -858,7 +858,7 @@ struct TextRoomView: View {
             inlineNote(icon: "lock.trianglebadge.exclamationmark",
                        text: String(localized: "Can't encrypt yet: verifying \(title)'s keys."),
                        tint: Palette.warn)
-        } else if kad.connectionState != .online {
+        } else if isOffline {
             if allParticipantsNearby {
                 inlineNote(icon: RouteSymbol.localNetwork,
                            text: String(localized: "Sending directly (P2P)."),
@@ -954,6 +954,13 @@ struct TextRoomView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var isOffline: Bool {
+        switch kad.connectionState {
+        case .online, .connecting: return false
+        case .offline, .error: return true
+        }
+    }
+    
     private var blockedReason: String? {
         if !keyChangePhones.isEmpty {
             return String(localized: "Review the security code change before sending.")
