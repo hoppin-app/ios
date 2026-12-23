@@ -6525,7 +6525,7 @@
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Emparelhar para envio por perto"
+            "value" : "Emp. para envio por perto"
           }
         }
       }
@@ -6561,7 +6561,7 @@
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Emparelhado para envio por perto"
+            "value" : "Emp. ativo por perto"
           }
         }
       }
