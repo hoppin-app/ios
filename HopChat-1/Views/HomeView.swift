@@ -421,7 +421,7 @@ struct ChatListView: View {
                             Label("Leave", systemImage: "rectangle.portrait.and.arrow.right")
                         }
                         .tint(.orange)
-                    } else if conversation.peerPhone != nil {
+                    } else if conversation.peerPhone != nil, !conversation.isBlocked {
                         Button {
                             contactToBlock = conversation
                         } label: {
@@ -519,7 +519,7 @@ struct ChatListView: View {
             } label: {
                 Label("Leave Group", systemImage: "rectangle.portrait.and.arrow.right")
             }
-        } else if conversation.peerPhone != nil {
+        } else if conversation.peerPhone != nil, !conversation.isBlocked {
             Button(role: .destructive) {
                 contactToBlock = conversation
             } label: {
