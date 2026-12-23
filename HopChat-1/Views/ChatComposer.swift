@@ -13,7 +13,10 @@ import Combine
 import os
 
 // MARK: - Composer
-
+@Observable
+final class ReplyState {
+    var preview: ReplyPreview?
+}
 struct ChatComposer: View {
 
     /// The draft lives here, not in the chat screen: as the chat's state,
@@ -25,7 +28,7 @@ struct ChatComposer: View {
     var blockedReason: String? = nil
     var placeholder: String = String(localized: "Message")
     /// The message being replied to, shown above the field.
-    var replyContext: ReplyPreview? = nil
+    var reply: ReplyState
     var onCancelReply: () -> Void = {}
     /// The chat's auto-translate language, if the user set one. It is the
     /// strongest hint about what language the draft is being written in.
@@ -100,8 +103,8 @@ struct ChatComposer: View {
                 floatingNote(Text(error).font(.footnote).foregroundStyle(.red))
             }
 
-            if let replyContext {
-                replyBar(replyContext)
+            if let preview = reply.preview {
+                replyBar(preview)
             }
 
             if showAttachments {
@@ -152,7 +155,7 @@ struct ChatComposer: View {
             lastTypingPing = now
             onTyping()
         }
-        .onChange(of: replyContext?.messageID) { _, id in
+        .onChange(of: reply.preview?.messageID) { _, id in
             if id != nil { isFocused = true }
         }
         .onChange(of: libraryPhotos) { _, items in

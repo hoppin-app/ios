@@ -72,11 +72,8 @@ struct TextRoomView: View {
     @Namespace private var photoZoom
     @State private var pendingDeleteForEveryone: StoredMessage?
 
-    // Swipe right on a bubble → reply; swipe left anywhere → reveal every time.
-    @State private var replyingToID: String?
-    /// Swipe-to-reply and swipe-to-see-time. Kept in an observable object
-    /// that only the rows read: as plain state, each drag frame redrew the
-    /// whole chat.
+    @State private var reply = ReplyState()
+
     @State private var swipe = MessageSwipe()
     @State private var scrollTarget: String?
     /// Which card is in front of each photo stack, by the stack's row id.
@@ -284,8 +281,8 @@ struct TextRoomView: View {
                 ChatComposer(isSendBlocked: isSendBlocked,
                              blockedReason: blockedReason,
                              placeholder: String(localized: "Message"),
-                             replyContext: replyingToID.map { replyPreview(for: $0) },
-                             onCancelReply: { withAnimation(.snappy) { replyingToID = nil } },
+                             reply: reply,
+                             onCancelReply: { withAnimation(.snappy) { reply.preview = nil } },
                              conversationLanguage: translateLanguage,
                              onSend: send,
                              onImage: sendImage,
@@ -733,7 +730,7 @@ struct TextRoomView: View {
 
     private func startReply(to message: StoredMessage) {
         guard canReply(to: message) else { return }
-        withAnimation(.snappy) { replyingToID = message.id }
+        withAnimation(.snappy) { reply.preview = replyPreview(for: message.id) }
     }
 
     private func replyPreview(for id: String) -> ReplyPreview {
@@ -995,25 +992,25 @@ struct TextRoomView: View {
 
     private func send(_ body: String) {
         guard !body.isEmpty, !isSendBlocked else { return }
-        let replyTo = replyingToID
-        replyingToID = nil
+        let replyTo = reply.preview?.messageID
+        reply.preview = nil
         Task { await kad.sendText(body, to: conversationID, replyingTo: replyTo) }
     }
 
     private func sendImage(_ jpeg: Data) {
         guard !isSendBlocked else { return }
-        let replyTo = replyingToID
-        replyingToID = nil
+        let replyTo = reply.preview?.messageID
+        reply.preview = nil
         Task { await kad.sendImage(jpeg, to: conversationID, replyingTo: replyTo) }
     }
 
     private func sendAudio(_ audio: Data) async -> Bool {
         guard !isSendBlocked else { return false }
-        let replyTo = replyingToID
+        let replyTo = reply.preview?.messageID
         kad.lastError = nil
         let saved = await kad.sendAudio(audio, to: conversationID, replyingTo: replyTo)
         if saved {
-            replyingToID = nil
+            reply.preview = nil
         } else {
             voiceSendError = kad.lastError ?? String(localized: "Couldn't save that voice message.")
         }
@@ -1160,7 +1157,7 @@ private struct BottomBar<Bar: View>: ViewModifier {
         if #available(iOS 26.0, *) {
             content
                 .safeAreaBar(edge: .bottom, spacing: 0) { bar }
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
+                .scrollEdgeEffectHidden(true, for: .bottom)
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) { bar }
         }
