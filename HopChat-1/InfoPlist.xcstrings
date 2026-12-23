@@ -40,6 +40,12 @@
             "state" : "new",
             "value" : "hoppin uses Bluetooth to pass encrypted messages between nearby phones when there is no internet. Messages carried for other people cannot be read by this device."
           }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O hoppin usa o Bluetooth para passar mensagens encriptadas entre telemóveis próximos quando não há internet. As mensagens transportadas para outras pessoas não podem ser lidas por este dispositivo."
+          }
         }
       }
     },
@@ -69,6 +75,12 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "hoppin shows the names from your contacts instead of phone numbers. Your contacts are never uploaded."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O hoppin mostra os nomes dos seus contactos em vez de números de telefone. Os seus contactos nunca são enviados."
           }
         }
       }

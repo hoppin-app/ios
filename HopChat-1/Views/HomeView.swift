@@ -885,7 +885,8 @@ struct NewConversationSheet: View {
 
     private var hero: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("New")
+            // Its own key: Portuguese needs "Nova conversa" but "Novo grupo".
+            Text(String(localized: "New (chat)", defaultValue: "New"))
                 .foregroundStyle(Palette.ink)
             Text("chat")
                 .foregroundStyle(Palette.muted)
