@@ -255,7 +255,12 @@ struct ContactAddView: View {
 
     private var quickFill: some View {
         HStack(spacing: 12) {
-            Button { showPicker = true } label: {
+            Button {
+                // Put the keyboard away first: iOS brings back whatever had it
+                // when the picker closes.
+                focus = nil
+                showPicker = true
+            } label: {
                 smallTile(String(localized: "From Contacts"), symbol: "person.crop.circle.badge.plus")
             }
             .buttonStyle(.plain)
@@ -334,6 +339,8 @@ struct ContactAddView: View {
     private func fill(phone: String, name picked: String) {
         rawPhone = PhoneNumber.sanitizeInput(phone)
         if trimmedName.isEmpty { name = picked }
+        // Nothing left to type, and the keyboard would cover Add Contact.
+        focus = nil
     }
 
     private func add() async {

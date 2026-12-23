@@ -277,7 +277,7 @@ struct VerificationCodeStep: View {
     @State private var errorText: String?
     /// Changes only when a countdown starts. The ticking lives in `ResendRow`.
     @State private var countdown = ResendRow.Countdown(seconds: 0, token: 0)
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     var body: some View {
         CardPage(String(localized: "Enter Your Code"),
@@ -313,22 +313,16 @@ struct VerificationCodeStep: View {
         }
     }
 
-    /// Six boxes drawn over one real field. The field stays a single plain
-    /// `TextField`, so the keyboard's "From Messages" code still fills it.
+    /// Six boxes drawn behind one real, invisible field. `CodeField` says why
+    /// it isn't a `TextField`.
     private var codeField: some View {
-        TextField(text: $code) { Text(verbatim: "") }
-            .font(.system(.title, design: .monospaced))
-            .foregroundStyle(.clear)
-            .tint(.clear)
-            .keyboardType(.numberPad)
-            .textContentType(.oneTimeCode)
-            .focused($focused)
+        CodeField(code: $code,
+                  isFocused: $focused,
+                  length: 6,
+                  label: String(localized: "Six digit verification code"))
             .frame(maxWidth: .infinity, minHeight: 60)
-            .accessibilityLabel(Text("Six digit verification code"))
             .onChange(of: code) { _, new in
-                let digits = String(new.filter(\.isNumber).prefix(6))
-                if digits != new { code = digits }
-                if digits.count == 6, !isWorking { confirm() }
+                if new.count == 6, !isWorking { confirm() }
             }
             .background {
                 CodeBoxes(code: code, isFocused: focused)
@@ -379,9 +373,8 @@ struct VerificationCodeStep: View {
     }
 }
 
-/// The resend countdown and "Wrong number?". Kept apart from the code field on
-/// purpose: a tick that re-renders the field resets the keyboard session, and
-/// iOS then drops the "From Messages" code when it is tapped.
+/// The resend countdown and "Wrong number?". Kept apart so that each tick
+/// redraws only this row, not the whole page.
 private struct ResendRow: View {
 
     struct Countdown: Equatable {
