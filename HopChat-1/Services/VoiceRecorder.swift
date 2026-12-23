@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import Foundation
 import os
+import Observation
 
 nonisolated enum VoiceDuration {
     static func seconds(_ duration: TimeInterval, roundUp: Bool = false) -> Int? {
@@ -14,6 +15,10 @@ nonisolated enum VoiceDuration {
     }
 }
 
+@Observable final class VoiceLevels{
+    var samples: [CGFloat] = []
+}
+
 @MainActor
 final class VoiceRecorder: ObservableObject {
     static let maxDuration: TimeInterval = 60
@@ -24,6 +29,7 @@ final class VoiceRecorder: ObservableObject {
     @Published private(set) var elapsedSeconds = 0
     @Published private(set) var recordedDurationSeconds: Int?
     @Published var error: String?
+    let levels = VoiceLevels()
 
     private var recorder: AVAudioRecorder?
     private var fileURL: URL?
@@ -37,6 +43,7 @@ final class VoiceRecorder: ObservableObject {
         error = nil
         recording = nil
         elapsedSeconds = 0
+        levels.samples = []
         recordedDurationSeconds = nil
         generation += 1
         let currentGeneration = generation
@@ -65,6 +72,7 @@ final class VoiceRecorder: ObservableObject {
                 AVEncoderBitRateKey: 32_000
             ]
             let recorder = try AVAudioRecorder(url: url, settings: settings)
+            recorder.isMeteringEnabled = true
             guard recorder.record(forDuration: Self.maxDuration) else {
                 throw RecordingError.couldNotStart
             }
@@ -72,8 +80,11 @@ final class VoiceRecorder: ObservableObject {
             isRecording = true
             elapsedTask = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(200))
+                    try? await Task.sleep(for: .milliseconds(80))
                     guard !Task.isCancelled, let self, self.isRecording else { return }
+                    recorder.updateMeters()
+                    let decibels = recorder.averagePower(forChannel: 0)
+                    self.levels.samples.append(VoiceShape.level(decibels: decibels))
                     if recorder.isRecording,
                        let elapsed = VoiceDuration.seconds(recorder.currentTime),
                        elapsed != self.elapsedSeconds {
@@ -112,6 +123,7 @@ final class VoiceRecorder: ObservableObject {
             Log.ui.error("Could not finish voice recording: \(String(describing: error), privacy: .public)")
             self.error = String(localized: "Couldn't prepare that voice message.")
         }
+        
         cleanup()
     }
 
@@ -122,6 +134,7 @@ final class VoiceRecorder: ObservableObject {
         isRecording = false
         recording = nil
         elapsedSeconds = 0
+        levels.samples = []
         recordedDurationSeconds = nil
         cleanup()
     }

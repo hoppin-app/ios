@@ -274,6 +274,8 @@ struct ChatMessageBubble: View {
     @State private var audioPlayer: AVAudioPlayer?
     @State private var audioError: String?
     @State private var audioDurationSeconds: Int?
+    /// How loud the voice message is from start to end. Empty until it's read.
+    @State private var audioShape: [CGFloat] = []
 
     private var isMine: Bool { message.isFromMe }
     private var bubbleText: Color { BubbleColor.textColor(from: bubbleHex) }
@@ -290,8 +292,9 @@ struct ChatMessageBubble: View {
         VoicePlayback.MessageID(conversationID: message.conversationID, messageID: message.id)
     }
     private var isPlayingAudio: Bool { playback.currentID == playbackID && playback.isPlaying }
-    private var audioElapsedSeconds: Int {
-        playback.currentID == playbackID ? playback.elapsedSeconds : 0
+    /// How far it has played, or its length when it isn't playing or paused.
+    private var audioTimeSeconds: Int? {
+        playback.currentID == playbackID ? playback.elapsedSeconds : audioDurationSeconds
     }
 
     /// A photo of ours that cannot move until there is a network path.
@@ -374,6 +377,10 @@ struct ChatMessageBubble: View {
         .task(id: audioURL) {
             guard message.kind == .audio, !message.isDeleted else { return }
             prepareAudio()
+            if let audioURL {
+                // Off the main thread, so scrolling stays smooth.
+                audioShape = await Task.detached { (try? VoiceShape.read(from: audioURL)) ?? [] }.value
+            }
         }
         .onDisappear {
             playback.stop(ifCurrent: playbackID)
@@ -420,22 +427,23 @@ struct ChatMessageBubble: View {
                 Button(action: toggleAudio) {
                     HStack(spacing: 10) {
                         Image(systemName: isPlayingAudio ? "pause.fill" : "play.fill")
-                            .font(.body.weight(.semibold))
-                            .frame(width: 36, height: 36)
-                            .background(onBubble.map { $0.opacity(0.18) } ?? Palette.surfaceSunken,
-                                        in: Circle())
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Voice message")
-                                .font(.body)
-                            if let duration = audioDurationSeconds {
-                                Text(verbatim: "\(VoiceDuration.format(audioElapsedSeconds)) / \(VoiceDuration.format(duration))")
-                                    .font(.caption.monospacedDigit())
-                                    .opacity(0.85)
-                            }
+                            .font(.title3)
+                            .frame(width: 20)
+                        // Small dots until the shape has been read.
+                        PlaybackBars(levels: audioShape.isEmpty
+                                        ? Array(repeating: 0, count: VoiceShape.barCount)
+                                        : audioShape,
+                                     id: playbackID,
+                                     duration: audioPlayer?.duration ?? 0,
+                                     color: onBubble ?? Palette.accent)
+                        if let audioTimeSeconds {
+                            Text(verbatim: VoiceDuration.format(audioTimeSeconds))
+                                .font(.footnote.monospacedDigit())
+                                .fixedSize()
                         }
                     }
-                    .frame(minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+                    // Reaches into the bubble's padding, so all of it is tappable.
+                    .contentShape(Rectangle().inset(by: -10))
                 }
                 .buttonStyle(.plain)
                 .disabled(audioURL == nil)

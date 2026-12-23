@@ -9,9 +9,12 @@
 import SwiftUI
 
 extension View {
-    @ViewBuilder func glassCircle(interactive: Bool = true) -> some View {
+    /// A `tint` colours the glass, for a button like send.
+    @ViewBuilder func glassCircle(interactive: Bool = true, tint: Color? = nil) -> some View {
         if #available(iOS 26.0, *) {
-            glassEffect(interactive ? .regular.interactive() : .regular, in: .circle)
+            glassEffect(Glass.hop(interactive: interactive, tint: tint), in: .circle)
+        } else if let tint {
+            background(tint, in: Circle())
         } else {
             background(.ultraThinMaterial, in: Circle())
         }
