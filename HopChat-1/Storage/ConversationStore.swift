@@ -280,6 +280,13 @@ final class ConversationStore: ObservableObject {
         contacts.append(c)
         persistContacts()
     }
+    
+    func setPhoneBookName(phone: String, name: String?) {
+        guard let idx = contacts.firstIndex(where: { $0.phone == phone}),
+              contacts[idx].phoneBookName != name else { return }
+        contacts[idx].phoneBookName = name
+        persistContacts()
+    }
 
     func renameContact(phone: String, newName: String) {
         guard let idx = contacts.firstIndex(where: { $0.phone == phone }) else { return }

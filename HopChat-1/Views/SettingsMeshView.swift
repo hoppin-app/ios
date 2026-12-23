@@ -2,14 +2,7 @@
 //  SettingsMeshView.swift
 //  HopChat-1
 //
-//  The user-facing switch for Bluetooth mesh delivery (contract §9).
-//
-//  The radio is not something the user drives directly: it comes up on its own
-//  when the phone has no internet and goes away again when it does. What this
-//  screen offers is consent — whether the phone may use Bluetooth at all, and
-//  whether it may carry other people's sealed mail — plus an honest picture of
-//  what is happening right now.
-//
+
 
 import SwiftUI
 import CoreBluetooth
@@ -26,7 +19,7 @@ struct SettingsMeshView: View {
                 Section {
                     Toggle(isOn: Binding(get: { meshEnabled },
                                          set: { kad.setMeshEnabled($0) })) {
-                        Label("Send over Bluetooth", systemImage: "dot.radiowaves.left.and.right")
+                        Label("Send over Bluetooth", systemImage: RouteSymbol.mesh)
                     }
                 } footer: {
                     Text("""

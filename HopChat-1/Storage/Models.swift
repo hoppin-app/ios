@@ -20,6 +20,7 @@ nonisolated struct Contact: Codable, Identifiable, Hashable, Sendable {
     var avatarFilename: String? = nil
     /// Display name the contact announced via a `profile` payload.
     var profileName: String? = nil
+    var phoneBookName: String? = nil
     var lanIP: String? = nil
     var lanPort: UInt16? = nil
     /// Auto-translate incoming messages in this chat into this language
@@ -54,6 +55,7 @@ nonisolated struct Contact: Codable, Identifiable, Hashable, Sendable {
     /// Name shown in the UI: user-given name wins, then announced profile name, then the phone.
     var displayName: String {
         if !name.isEmpty && name != phone { return name }
+        if let n = phoneBookName, !n.isEmpty { return n }
         if let p = profileName, !p.isEmpty { return p }
         return phone
     }

@@ -49,7 +49,7 @@ final class BLETransport: NSObject {
     /// Assembled link messages of kind `.packet`.
     var onPacket: ((Data, UUID) -> Void)?
     /// Bluetooth is off, unauthorised, or unsupported.
-    var onUnavailable: ((CBManagerState) -> Void)?
+    var onStateChange: ((CBManagerState) -> Void)?
 
     private var central: CBCentralManager?
     private var peripheral: CBPeripheralManager?
@@ -355,12 +355,11 @@ extension BLETransport: CBCentralManagerDelegate {
 
     nonisolated func centralManagerDidUpdateState(_ manager: CBCentralManager) {
         MainActor.assumeIsolated {
+            onStateChange?(manager.state)
             switch manager.state {
-            case .poweredOn:
-                startScanning()
+            case .poweredOn: startScanning()
             default:
-                Log.net.info("BLE central unavailable (state \(manager.state.rawValue, privacy: .public))")
-                onUnavailable?(manager.state)
+                Log.net.info("BLE central unavailable (state\(manager.state.rawValue, privacy: .public))")
             }
         }
     }
@@ -487,11 +486,9 @@ extension BLETransport: CBPeripheralManagerDelegate {
 
     nonisolated func peripheralManagerDidUpdateState(_ manager: CBPeripheralManager) {
         MainActor.assumeIsolated {
-            switch manager.state {
-            case .poweredOn:
-                publishService()
-            default:
-                onUnavailable?(manager.state)
+                onStateChange?(manager.state)
+                if manager.state == .poweredOn {
+                 publishService()
             }
         }
     }

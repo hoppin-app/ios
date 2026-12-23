@@ -60,6 +60,8 @@ struct TextRoomView: View {
     /// A group member whose card is open, from tapping their photo.
     @State private var memberCard: Contact?
     @State private var showSaveContact = false
+    @State private var canAskForContacts = PhoneBook.canAsk
+    @State private var canReadContacts = PhoneBook.canRead
     @State private var contactName = ""
     @State private var saveContactError: String?
     @State private var voiceSendError: String?
@@ -670,10 +672,14 @@ struct TextRoomView: View {
         let album = PhotoAlbum(urls: photos.compactMap { $0.imageFilename.map { store.imageURL($0) } },
                                front: frontBinding,
                                zoomID: id)
-        return bubble(for: front, startsRun: startsRun,
-                      album: album,
-                      showsFooter: photos.contains { $0.id == messages.last?.id })
-            .accessibilityAction(named: Text("Reply")) { startReply(to: front) }
+        return SwipeableRow(messageID: id, swipe: swipe, replyThreshold: Self.replyThreshold, timeRevealWidth: Self.timeRevealWidth) {
+            bubble(for: front, startsRun: startsRun,
+                   album: album,
+                   showsFooter: photos.contains { $0.id == messages.last?.id})
+        } time: {
+            revealedTime(for: front)
+        }
+        .accessibilityAction (named: Text("Reply")) {startReply(to: front)}
     }
 
     private func revealedTime(for message: StoredMessage) -> some View {
@@ -854,11 +860,11 @@ struct TextRoomView: View {
                        tint: Palette.warn)
         } else if kad.connectionState != .online {
             if allParticipantsNearby {
-                inlineNote(icon: "dot.radiowaves.left.and.right",
+                inlineNote(icon: RouteSymbol.localNetwork,
                            text: String(localized: "Sending directly (P2P)."),
                            tint: .secondary)
             } else if anyParticipantNearby {
-                inlineNote(icon: "wifi.exclamationmark",
+                inlineNote(icon: "network.slash",
                            text: String(localized: "No internet: nearby members get messages now, the rest when you're back online."),
                            tint: .secondary)
             } else if hasPendingMedia {
@@ -867,15 +873,17 @@ struct TextRoomView: View {
                 inlineNote(icon: "photo.badge.exclamationmark",
                            text: String(localized: "Photos and voice messages need Wi-Fi or mobile data. They'll send when you're back online."),
                            tint: .secondary)
+            } else if MeshNode.shared.isRunning {
+                inlineNote(icon: RouteSymbol.mesh, text: String(localized: "No internet. With Bluetooth on, your texts can still go through phones nearby."), tint: .secondary)
             } else {
-                inlineNote(icon: "wifi.slash",
+                inlineNote(icon: "network.slash",
                            text: String(localized: "Messages will send when you're back online."),
                            tint: .secondary)
             }
         }
         if let contact, !contact.isSaved, messages.contains(where: { !$0.isFromMe }) {
             Button {
-                contactName = contact.profileName ?? ""
+                contactName = contact.phoneBookName ?? contact.profileName ?? ""
                 showSaveContact = true
             } label: {
                 Label("Save Contact", systemImage: "person.crop.circle.badge.plus")
@@ -890,7 +898,38 @@ struct TextRoomView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .disabled(savingContact)
+            
+            if canAskForContacts || canReadContacts {
+                Button {
+                    Task { await findInPhoneBook(contact.phone) }
+                } label: {
+                    Label("Find in iPhone contacts", systemImage: "person.crop.circle.badge.questionmark")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 40)
+                        .glassPill(interactive: true)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+            }
         }
+    }
+    
+    private func findInPhoneBook(_ phone: String) async {
+        let allowed = await PhoneBook.ask()
+        
+        canAskForContacts = PhoneBook.canAsk
+        canReadContacts = PhoneBook.canRead
+        
+        guard allowed else { return }
+        let name = await Task.detached { PhoneBook.name(for: phone)}.value
+        store.setPhoneBookName(phone: phone, name: name)
+        
+        contactName = name ?? contact?.profileName ?? ""
+        showSaveContact = true
     }
 
     /// One of ours is a photo that has not gone anywhere yet.

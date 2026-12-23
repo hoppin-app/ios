@@ -143,7 +143,7 @@ struct SettingsView: View {
                 rowDivider
                 link(.notifications, "Notifications", symbol: "bell.badge")
                 rowDivider
-                link(.mesh, "Bluetooth mesh", symbol: "dot.radiowaves.left.and.right")
+                link(.mesh, "Bluetooth mesh", symbol: RouteSymbol.mesh)
             }
         }
     }

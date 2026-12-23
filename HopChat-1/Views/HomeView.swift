@@ -535,7 +535,7 @@ struct ChatListView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         case .offline:
-            Label("Offline", systemImage: "wifi.slash")
+            Label("Offline", systemImage: "network.slash")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         case .error(let message):
