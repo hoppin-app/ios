@@ -522,7 +522,12 @@ final class KademliaService: ObservableObject {
 
         if matchingContact(phone)?.isSaved == true { throw ServiceError.contactAlreadyExists }
 
-        let certificate = await ensureCertificate(for: phone, force: true)
+        let certificate: IdentityCertificate?
+        do{
+            certificate = try await ensureCertificate(for: phone, force: true)
+        }catch let e as ServerError {
+            throw map(e)
+        }
         if let existing = matchingContact(phone) {
             guard !existing.isSaved else { throw ServiceError.contactAlreadyExists }
             guard certificate != nil else { throw ServiceError.notOnhoppin }
@@ -754,7 +759,7 @@ final class KademliaService: ObservableObject {
             return nil
         }
 
-        guard let recipientCert = await ensureCertificate(for: phone) else { return nil }
+        guard let recipientCert = try? await ensureCertificate(for: phone) else { return nil }
 
         guard !trust.pendingKeyChanges.contains(phone), !trust.hasPendingKeyChange(phone) else {
             Log.net.error("Refusing to send to \(PhoneNumber.masked(phone), privacy: .private): unacknowledged key change")
@@ -890,7 +895,7 @@ final class KademliaService: ObservableObject {
     /// server when it is older than 24 h, missing, or expired.
     /// Returns `nil` when the contact isn't on hoppin or has an unacknowledged
     /// key change.
-    private func ensureCertificate(for phone: String, force: Bool = false) async -> IdentityCertificate? {
+    private func ensureCertificate(for phone: String, force: Bool = false) async throws -> IdentityCertificate? {
         if trust.hasPendingKeyChange(phone) {
             lastError = ServiceError.keyChangeUnacknowledged.errorDescription
             return nil
@@ -930,7 +935,7 @@ final class KademliaService: ObservableObject {
             Log.net.debug("Certificate lookup failed: \(String(describing: error), privacy: .public)")
             // Offline: a valid pin is still good enough to send.
             if let pinned, pinned.isValid(serverKeyBase64: server.serverKeyBase64, now: now) { return pinned }
-            return nil
+            throw error
         }
     }
 
@@ -979,7 +984,7 @@ final class KademliaService: ObservableObject {
     func acceptKeyChange(phone: String) async {
         trust.acceptKeyChange(for: phone)
         certificateRefreshedAt[phone] = nil
-        _ = await ensureCertificate(for: phone, force: true)
+        _ = try? await ensureCertificate(for: phone, force: true)
         // Messages held while the key change was pending were refused, not
         // failed — send them now rather than making the user wait out the
         // backoff, including group messages that include this contact.
@@ -987,7 +992,7 @@ final class KademliaService: ObservableObject {
     }
 
     func refreshCertificate(for phone: String) async {
-        _ = await ensureCertificate(for: phone, force: true)
+        _ = try? await ensureCertificate(for: phone, force: true)
     }
 
     func isEncryptionReady(for conversationID: String) -> Bool {

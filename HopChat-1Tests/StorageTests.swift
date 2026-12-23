@@ -36,7 +36,7 @@ struct ContactServiceTests {
     func unknownNumber() async throws {
         let harness = try await ServiceHarness.offline(phone: "+351912345678",
                                                        serverKey: Curve25519.Signing.PrivateKey())
-        await #expect(throws: ServiceError.notOnhoppin) {
+        await #expect(throws: ServiceError.serverDown) {
             try await harness.service.addContact(phone: "+14155552671", name: "New")
         }
         #expect(harness.store.contacts.isEmpty)
@@ -79,7 +79,7 @@ struct ContactServiceTests {
                                                        serverKey: Curve25519.Signing.PrivateKey())
         let phone = "+14155552671"
         harness.store.addContact(Contact(phone: phone, name: phone, isPendingContact: true))
-        await #expect(throws: ServiceError.notOnhoppin) {
+        await #expect(throws: ServiceError.serverDown) {
             try await harness.service.addContact(phone: phone, name: "Bob")
         }
         #expect(harness.store.contact(for: phone)?.isSaved == false)
