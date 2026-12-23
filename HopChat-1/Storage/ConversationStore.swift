@@ -48,6 +48,7 @@ final class ConversationStore: ObservableObject {
     /// conversationID → messages sorted ascending by timestamp
     @Published private(set) var messages: [String: [StoredMessage]] = [:]
     @Published private(set) var totalUnreadCount: Int = 0
+    private(set) var pendingUpdates: [PendingUpdate] = []
     
     // MARK: - Storage plumbing
     
@@ -71,6 +72,7 @@ final class ConversationStore: ObservableObject {
     private static let seenCap = 50_000
     
     private var contactsURL: URL { directory.appendingPathComponent("contacts.json") }
+    private var updatesURL: URL { directory.appendingPathComponent("updates.json") }
     private var groupsURL: URL { directory.appendingPathComponent("groups.json") }
     private var seenURL: URL { directory.appendingPathComponent("seen.json") }
     private var threadsDirectory: URL { directory.appendingPathComponent("threads", isDirectory: true) }
@@ -152,6 +154,10 @@ final class ConversationStore: ObservableObject {
             } else {
                 Log.store.error("contacts.json unreadable; starting empty")
             }
+        }
+        if let data = try? Data(contentsOf: updatesURL),
+           let decoded = try? decoder.decode([PendingUpdate].self, from: data){
+            pendingUpdates = decoded
         }
         if let data = try? Data(contentsOf: groupsURL) {
             if let decoded = try? decoder.decode([ChatGroup].self, from: data) {
@@ -604,6 +610,33 @@ final class ConversationStore: ObservableObject {
         return true
     }
 
+    // MARK: – Pending updates
+    
+    func addPendingUpdate(_ update: PendingUpdate) {
+        pendingUpdates.append(update)
+        persist(pendingUpdates, to: updatesURL)
+    }
+    
+    func removePendingUpdate(_ id: String) {
+        pendingUpdates.removeAll { $0.id == id}
+        persist(pendingUpdates, to:updatesURL)
+    }
+    
+    func markUpdate(_ id: String, reached phone: String){
+        guard let index = pendingUpdates.firstIndex(where: { $0.id == id}) else { return }
+        pendingUpdates[index].waitingFor.removeAll { $0 == phone }
+        if pendingUpdates[index].waitingFor.isEmpty { pendingUpdates.remove(at: index)}
+        persist(pendingUpdates, to:updatesURL)
+    }
+    
+    
+    func markUpdate(_ id: String, sentOverMeshTo phone: String) {
+        guard let index = pendingUpdates.firstIndex(where: { $0.id == id }),
+              !pendingUpdates[index].sentOverMesh.contains(phone) else { return }
+        pendingUpdates[index].sentOverMesh.append(phone)
+        persist(pendingUpdates, to: updatesURL)
+    }
+    
     // MARK: - Reading threads
 
     func thread(_ conversationID: String) -> [StoredMessage] {
@@ -870,6 +903,7 @@ final class ConversationStore: ObservableObject {
 
         contacts = []
         groups = []
+        pendingUpdates = []
         messages = [:]
         unreadCounts = [:]
         seenEnvelopes = [:]

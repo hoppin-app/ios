@@ -270,6 +270,16 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+// MARK: – Pending Update
+
+nonisolated struct PendingUpdate: Codable, Identifiable, Sendable{
+    let id: String
+    let payload: ChatPayload
+    let createdAt: Date
+    var waitingFor: [String]
+    var sentOverMesh: [String] = []
+}
+
 // MARK: - File protection
 
 nonisolated enum StorageProtection {
