@@ -85,6 +85,7 @@ struct ChatListView: View {
     @State private var showCompose = false
     @State private var conversationToDelete: ConversationSummary?
     @State private var groupToLeave: ConversationSummary?
+    @State private var contactToBlock: ConversationSummary?
 
     @State private var isSelecting = false
     @State private var selection: Set<String> = []
@@ -195,6 +196,21 @@ struct ChatListView: View {
             } message: {
                 Text("You'll stop receiving messages from this group. Do you want to keep the chat history?")
             }
+            .alert("Block \(contactToBlock?.title ?? "")?",
+                   isPresented: Binding(get: { contactToBlock != nil },
+                                        set: { if !$0 { contactToBlock = nil } })) {
+                       Button("Block", role:.destructive) {
+                           if let phone = contactToBlock?.peerPhone {
+                               kad.block(phone: phone)
+                               Log.ui.info("Contact blocked from the chat preview")
+                           }
+                           contactToBlock = nil
+                       }
+                       Button("Cancel", role: .cancel) { contactToBlock = nil }
+                   } message: {
+                       Text("Their messages won't reach you. They aren't told that you blocked them.")
+                   }
+            
             .onAppear {
                 NotificationService.shared.setBadge(store.totalUnreadCount)
             }
@@ -405,10 +421,9 @@ struct ChatListView: View {
                             Label("Leave", systemImage: "rectangle.portrait.and.arrow.right")
                         }
                         .tint(.orange)
-                    } else if let phone = conversation.peerPhone, !conversation.isBlocked {
+                    } else if conversation.peerPhone != nil, !conversation.isBlocked {
                         Button {
-                            kad.block(phone: phone)
-                            Log.ui.info("Contact blocked from the chat list")
+                            contactToBlock = conversation
                         } label: {
                             Label("Block", systemImage: "hand.raised")
                         }
@@ -504,10 +519,9 @@ struct ChatListView: View {
             } label: {
                 Label("Leave Group", systemImage: "rectangle.portrait.and.arrow.right")
             }
-        } else if let phone = conversation.peerPhone, !conversation.isBlocked {
+        } else if conversation.peerPhone != nil, !conversation.isBlocked {
             Button(role: .destructive) {
-                kad.block(phone: phone)
-                Log.ui.info("Contact blocked from the chat preview")
+                contactToBlock = conversation
             } label: {
                 Label("Block", systemImage: "hand.raised")
             }
