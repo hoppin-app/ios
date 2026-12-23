@@ -13,7 +13,10 @@ import Combine
 import os
 
 // MARK: - Composer
-
+@Observable
+final class ReplyState {
+    var preview: ReplyPreview?
+}
 struct ChatComposer: View {
 
     /// The draft lives here, not in the chat screen: as the chat's state,
@@ -25,8 +28,9 @@ struct ChatComposer: View {
     var blockedReason: String? = nil
     var placeholder: String = String(localized: "Message")
     /// The message being replied to, shown above the field.
-    var replyContext: ReplyPreview? = nil
+    var reply: ReplyState
     var onCancelReply: () -> Void = {}
+    var scrollToMessage: (String) -> Void = {_ in }
     /// The chat's auto-translate language, if the user set one. It is the
     /// strongest hint about what language the draft is being written in.
     var conversationLanguage: String? = nil
@@ -100,31 +104,8 @@ struct ChatComposer: View {
                 floatingNote(Text(error).font(.footnote).foregroundStyle(.red))
             }
 
-            if let replyContext {
-                replyBar(replyContext)
-            }
-
-            if showAttachments {
-                AttachmentPanel(page: $attachmentPage,
-                                selection: $selectedPhotos,
-                                isSending: isPreparingImage,
-                                onSendSelection: {
-                                    let items = selectedPhotos
-                                    Task { await prepare(items) }
-                                },
-                                sendFill: BubbleColor.color(from: bubbleHex),
-                                sendText: BubbleColor.textColor(from: bubbleHex),
-                                onCamera: {
-                                    closeAttachments()
-                                    showCamera = true
-                                },
-                                onAllPhotos: {
-                                    closeAttachments()
-                                    showAllPhotos = true
-                                })
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .transition(.scale(scale: 0.2, anchor: .bottomLeading).combined(with: .opacity))
+            if let preview = reply.preview {
+                replyBar(preview)
             }
 
             Group {
@@ -144,7 +125,13 @@ struct ChatComposer: View {
                     .padding(.bottom, 4)
             }
         }
+        .overlay(alignment: .top) {
+            attachmentPanel
+                .alignmentGuide(.top) { $0[.bottom] + 6 }
+        }
         .onChange(of: text) { _, newValue in
+            // Typing puts the panel away.
+            closeAttachments()
             guard !newValue.isEmpty, !isSendBlocked else { return }
             // Local throttle (~1.5 s); the service throttles again at 3 s.
             let now = Date()
@@ -152,16 +139,22 @@ struct ChatComposer: View {
             lastTypingPing = now
             onTyping()
         }
-        .onChange(of: replyContext?.messageID) { _, id in
-            if id != nil { isFocused = true }
+        .onChange(of: reply.preview?.messageID) { _, id in
+            guard id != nil else { return }
+            closeAttachments()
+            isFocused = true
         }
         .onChange(of: libraryPhotos) { _, items in
             guard !items.isEmpty else { return }
             Task { await prepare(items) }
         }
         .onChange(of: isFocused) { _, focused in
-            // Typing takes the room back from the panel.
+            // Opening the keyboard puts the panel away too.
             if focused { closeAttachments() }
+        }
+        .onChange(of: attachmentPage) { _, page in
+            // The photo grid is too tall to fit above the keyboard.
+            if page == .photos { isFocused = false }
         }
         .photosPicker(isPresented: $showAllPhotos, selection: $libraryPhotos,
                       maxSelectionCount: AttachmentPanel.maxPhotos,
@@ -192,6 +185,35 @@ struct ChatComposer: View {
         }
     }
 
+    /// The + menu. It floats over the thread instead of taking room in the
+    /// bar: as part of the bar it changed the thread's bottom inset on every
+    /// frame it opened, and the messages lagged behind it.
+    @ViewBuilder
+    private var attachmentPanel: some View {
+        if showAttachments {
+            AttachmentPanel(page: $attachmentPage,
+                            selection: $selectedPhotos,
+                            isSending: isPreparingImage,
+                            onSendSelection: {
+                                let items = selectedPhotos
+                                Task { await prepare(items) }
+                            },
+                            sendFill: BubbleColor.color(from: bubbleHex),
+                            sendText: BubbleColor.textColor(from: bubbleHex),
+                            onCamera: {
+                                closeAttachments()
+                                showCamera = true
+                            },
+                            onAllPhotos: {
+                                closeAttachments()
+                                showAllPhotos = true
+                            })
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .transition(.scale(scale: 0.2, anchor: .bottomLeading).combined(with: .opacity))
+        }
+    }
+
     // MARK: Input rows
 
     /// Messages-style: a + button for photos beside one glass capsule that
@@ -203,7 +225,7 @@ struct ChatComposer: View {
                 if showAttachments {
                     closeAttachments()
                 } else {
-                    isFocused = false
+                    // The keyboard stays: the panel floats, so both fit.
                     attachmentPage = .menu
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         showAttachments = true
@@ -443,15 +465,21 @@ struct ChatComposer: View {
 
     private func replyBar(_ preview: ReplyPreview) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "arrowshape.turn.up.left.fill")
-                .font(.footnote)
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
+            
+            Button{
+                scrollToMessage(preview.messageID)}
+            label: {
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
 
-            ReplyQuote(preview: preview)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("Replying to \(preview.author): \(preview.snippet)"))
-
+                ReplyQuote(preview: preview)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("Replying to \(preview.author): \(preview.snippet)"))
+            }.contentShape(Rectangle())
+                
+          
             Button(action: onCancelReply) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.title3)
@@ -461,7 +489,7 @@ struct ChatComposer: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Cancel reply"))
-        }
+        }.buttonStyle(.plain)
         .padding(.leading, 14)
         .padding(.trailing, 0)
         .glassPill()

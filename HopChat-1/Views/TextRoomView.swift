@@ -72,11 +72,8 @@ struct TextRoomView: View {
     @Namespace private var photoZoom
     @State private var pendingDeleteForEveryone: StoredMessage?
 
-    // Swipe right on a bubble → reply; swipe left anywhere → reveal every time.
-    @State private var replyingToID: String?
-    /// Swipe-to-reply and swipe-to-see-time. Kept in an observable object
-    /// that only the rows read: as plain state, each drag frame redrew the
-    /// whole chat.
+    @State private var reply = ReplyState()
+
     @State private var swipe = MessageSwipe()
     @State private var scrollTarget: String?
     /// Which card is in front of each photo stack, by the stack's row id.
@@ -284,8 +281,9 @@ struct TextRoomView: View {
                 ChatComposer(isSendBlocked: isSendBlocked,
                              blockedReason: blockedReason,
                              placeholder: String(localized: "Message"),
-                             replyContext: replyingToID.map { replyPreview(for: $0) },
-                             onCancelReply: { withAnimation(.snappy) { replyingToID = nil } },
+                             reply: reply,
+                             onCancelReply: { withAnimation(.snappy) { reply.preview = nil } },
+                             scrollToMessage: { scrollTarget = $0 },
                              conversationLanguage: translateLanguage,
                              onSend: send,
                              onImage: sendImage,
@@ -499,9 +497,10 @@ struct TextRoomView: View {
                         // anchor doesn't fire: keep the newest message in view.
                         // Never mid-scroll, or it yanks the thread away from
                         // the reader's finger.
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            scrollPosition.scrollTo(edge: .bottom)
-                        }
+                        // Not animated here: an opening bar already changes
+                        // the inset on every frame. Starting an animation on
+                        // each of them left the messages chasing the bar.
+                        scrollPosition.scrollTo(edge: .bottom)
                     } else if new.fits, new.offTop, scrollFlags.isIdle {
                         // A short thread got pushed off the top: put it back.
                         withAnimation(.easeOut(duration: 0.2)) {
@@ -620,7 +619,7 @@ struct TextRoomView: View {
             replyPreview: message.replyToID.map { replyPreview(for: $0) },
             showsFooter: showsFooter ?? (message.id == messages.last?.id),
             showsOriginal: showingOriginal.contains(message.id),
-            isOffline: kad.connectionState != .online,
+            isOffline: isOffline,
             onTapImage: { url in
                 if let album, let index = album.urls.firstIndex(of: url) {
                     fullScreenPhotos = PhotoViewerItem(urls: album.urls, startIndex: index,
@@ -634,7 +633,8 @@ struct TextRoomView: View {
             onRetry: { retry(message) },
             onTapReply: { scrollTarget = $0 },
             onTapAvatar: { openMemberCard(message.fromPhone) },
-            album: album
+            album: album,
+            reply: reply
         )
         .contextMenu { menu(for: message) }
     }
@@ -733,7 +733,7 @@ struct TextRoomView: View {
 
     private func startReply(to message: StoredMessage) {
         guard canReply(to: message) else { return }
-        withAnimation(.snappy) { replyingToID = message.id }
+        withAnimation(.snappy) { reply.preview = replyPreview(for: message.id) }
     }
 
     private func replyPreview(for id: String) -> ReplyPreview {
@@ -858,7 +858,7 @@ struct TextRoomView: View {
             inlineNote(icon: "lock.trianglebadge.exclamationmark",
                        text: String(localized: "Can't encrypt yet: verifying \(title)'s keys."),
                        tint: Palette.warn)
-        } else if kad.connectionState != .online {
+        } else if isOffline {
             if allParticipantsNearby {
                 inlineNote(icon: RouteSymbol.localNetwork,
                            text: String(localized: "Sending directly (P2P)."),
@@ -954,12 +954,19 @@ struct TextRoomView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var isOffline: Bool {
+        switch kad.connectionState {
+        case .online, .connecting: return false
+        case .offline, .error: return true
+        }
+    }
+    
     private var blockedReason: String? {
         if !keyChangePhones.isEmpty {
             return String(localized: "Review the security code change before sending.")
         }
         if group?.isActive == false {
-            return String(localized: "You left left this group.")
+            return String(localized: "You have left this group.")
         }
         return nil
     }
@@ -988,25 +995,25 @@ struct TextRoomView: View {
 
     private func send(_ body: String) {
         guard !body.isEmpty, !isSendBlocked else { return }
-        let replyTo = replyingToID
-        replyingToID = nil
+        let replyTo = reply.preview?.messageID
+        reply.preview = nil
         Task { await kad.sendText(body, to: conversationID, replyingTo: replyTo) }
     }
 
     private func sendImage(_ jpeg: Data) {
         guard !isSendBlocked else { return }
-        let replyTo = replyingToID
-        replyingToID = nil
+        let replyTo = reply.preview?.messageID
+        reply.preview = nil
         Task { await kad.sendImage(jpeg, to: conversationID, replyingTo: replyTo) }
     }
 
     private func sendAudio(_ audio: Data) async -> Bool {
         guard !isSendBlocked else { return false }
-        let replyTo = replyingToID
+        let replyTo = reply.preview?.messageID
         kad.lastError = nil
         let saved = await kad.sendAudio(audio, to: conversationID, replyingTo: replyTo)
         if saved {
-            replyingToID = nil
+            reply.preview = nil
         } else {
             voiceSendError = kad.lastError ?? String(localized: "Couldn't save that voice message.")
         }
@@ -1151,9 +1158,11 @@ private struct BottomBar<Bar: View>: ViewModifier {
     @ViewBuilder let bar: Bar
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
+            // Not a safeAreaBar: that one ignores taps outside the bar, where
+            // the attachment panel floats.
             content
-                .safeAreaBar(edge: .bottom, spacing: 0) { bar }
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
+                .safeAreaInset(edge: .bottom, spacing: 0) { bar }
+                .scrollEdgeEffectHidden(true, for: .bottom)
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) { bar }
         }
