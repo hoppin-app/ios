@@ -13,7 +13,10 @@ import Combine
 import os
 
 // MARK: - Composer
-
+@Observable
+final class ReplyState {
+    var preview: ReplyPreview?
+}
 struct ChatComposer: View {
 
     /// The draft lives here, not in the chat screen: as the chat's state,
@@ -25,8 +28,9 @@ struct ChatComposer: View {
     var blockedReason: String? = nil
     var placeholder: String = String(localized: "Message")
     /// The message being replied to, shown above the field.
-    var replyContext: ReplyPreview? = nil
+    var reply: ReplyState
     var onCancelReply: () -> Void = {}
+    var scrollToMessage: (String) -> Void = {_ in }
     /// The chat's auto-translate language, if the user set one. It is the
     /// strongest hint about what language the draft is being written in.
     var conversationLanguage: String? = nil
@@ -79,7 +83,7 @@ struct ChatComposer: View {
 
     private var voiceTimerText: String {
         if voice.isRecording {
-            return "\(VoiceDuration.format(voice.elapsedSeconds)) / \(VoiceDuration.format(Int(VoiceRecorder.maxDuration)))"
+            return VoiceDuration.format(voice.elapsedSeconds)
         }
         if let duration = voice.recordedDurationSeconds {
             return VoiceDuration.format(duration)
@@ -100,31 +104,8 @@ struct ChatComposer: View {
                 floatingNote(Text(error).font(.footnote).foregroundStyle(.red))
             }
 
-            if let replyContext {
-                replyBar(replyContext)
-            }
-
-            if showAttachments {
-                AttachmentPanel(page: $attachmentPage,
-                                selection: $selectedPhotos,
-                                isSending: isPreparingImage,
-                                onSendSelection: {
-                                    let items = selectedPhotos
-                                    Task { await prepare(items) }
-                                },
-                                sendFill: BubbleColor.color(from: bubbleHex),
-                                sendText: BubbleColor.textColor(from: bubbleHex),
-                                onCamera: {
-                                    closeAttachments()
-                                    showCamera = true
-                                },
-                                onAllPhotos: {
-                                    closeAttachments()
-                                    showAllPhotos = true
-                                })
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .transition(.scale(scale: 0.2, anchor: .bottomLeading).combined(with: .opacity))
+            if let preview = reply.preview {
+                replyBar(preview)
             }
 
             Group {
@@ -144,7 +125,13 @@ struct ChatComposer: View {
                     .padding(.bottom, 4)
             }
         }
+        .overlay(alignment: .top) {
+            attachmentPanel
+                .alignmentGuide(.top) { $0[.bottom] + 6 }
+        }
         .onChange(of: text) { _, newValue in
+            // Typing puts the panel away.
+            closeAttachments()
             guard !newValue.isEmpty, !isSendBlocked else { return }
             // Local throttle (~1.5 s); the service throttles again at 3 s.
             let now = Date()
@@ -152,16 +139,22 @@ struct ChatComposer: View {
             lastTypingPing = now
             onTyping()
         }
-        .onChange(of: replyContext?.messageID) { _, id in
-            if id != nil { isFocused = true }
+        .onChange(of: reply.preview?.messageID) { _, id in
+            guard id != nil else { return }
+            closeAttachments()
+            isFocused = true
         }
         .onChange(of: libraryPhotos) { _, items in
             guard !items.isEmpty else { return }
             Task { await prepare(items) }
         }
         .onChange(of: isFocused) { _, focused in
-            // Typing takes the room back from the panel.
+            // Opening the keyboard puts the panel away too.
             if focused { closeAttachments() }
+        }
+        .onChange(of: attachmentPage) { _, page in
+            // The photo grid is too tall to fit above the keyboard.
+            if page == .photos { isFocused = false }
         }
         .photosPicker(isPresented: $showAllPhotos, selection: $libraryPhotos,
                       maxSelectionCount: AttachmentPanel.maxPhotos,
@@ -192,18 +185,47 @@ struct ChatComposer: View {
         }
     }
 
+    /// The + menu. It floats over the thread instead of taking room in the
+    /// bar: as part of the bar it changed the thread's bottom inset on every
+    /// frame it opened, and the messages lagged behind it.
+    @ViewBuilder
+    private var attachmentPanel: some View {
+        if showAttachments {
+            AttachmentPanel(page: $attachmentPage,
+                            selection: $selectedPhotos,
+                            isSending: isPreparingImage,
+                            onSendSelection: {
+                                let items = selectedPhotos
+                                Task { await prepare(items) }
+                            },
+                            sendFill: BubbleColor.color(from: bubbleHex),
+                            sendText: BubbleColor.textColor(from: bubbleHex),
+                            onCamera: {
+                                closeAttachments()
+                                showCamera = true
+                            },
+                            onAllPhotos: {
+                                closeAttachments()
+                                showAllPhotos = true
+                            })
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .transition(.scale(scale: 0.2, anchor: .bottomLeading).combined(with: .opacity))
+        }
+    }
+
     // MARK: Input rows
 
-    /// Messages-style: a + button for photos beside one glass capsule that
-    /// holds the field and a trailing button (voice when empty, send once
-    /// there is text).
+    /// A + button for photos, the field in a glass capsule, and voice or send.
+    /// The buttons sit beside the capsule, not in it: glass on top of glass
+    /// turns muddy.
     private var composeRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
             Button {
                 if showAttachments {
                     closeAttachments()
                 } else {
-                    isFocused = false
+                    // The keyboard stays: the panel floats, so both fit.
                     attachmentPage = .menu
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         showAttachments = true
@@ -243,83 +265,66 @@ struct ChatComposer: View {
                     .transition(.opacity)
                 }
 
-                HStack(alignment: .bottom, spacing: 4) {
-                    TextField(placeholder, text: $text, axis: .vertical)
-                        .font(.body)
-                        .lineLimit(1...6)
-                        .focused($isFocused)
-                        .textInputAutocapitalization(.sentences)
-                        .disabled(isSendBlocked)
-                        .padding(.leading, 16)
-                        .padding(.vertical, 11)
-                        .accessibilityLabel(Text(placeholder))
-
-                    trailingButton
-                        .padding(.trailing, 5)
-                        .padding(.bottom, 5)
-                }
+                TextField(placeholder, text: $text, axis: .vertical)
+                    .font(.body)
+                    .lineLimit(1...6)
+                    .focused($isFocused)
+                    .textInputAutocapitalization(.sentences)
+                    .disabled(isSendBlocked)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .accessibilityLabel(Text(placeholder))
             }
             .animation(.snappy, value: pendingImages.count)
             .frame(minHeight: Self.barHeight)
             .glassPill(cornerRadius: Self.barHeight / 2)
-            .animation(.snappy(duration: 0.2), value: canSend)
             .scaleEffect(isDroppedTargeted ? 1.05 : 1)
             .animation(.snappy, value: isDroppedTargeted)
             .dropDestination(for: Data.self) { items, _ in
                 Task { await prepareDropped(items)}
                 return true
             } isTargeted: { isDroppedTargeted = $0 }
-            
+
+            trailingButton
+                .animation(.snappy(duration: 0.2), value: canSend)
         }
     }
     
     
 
-    @ViewBuilder
+    /// Voice when the field is empty, send once there is something in it. One
+    /// button for both, so the glass stays and only its icon and tint change.
     private var trailingButton: some View {
-        if canSend {
-            Button(action: send) {
-                Image(systemName: "arrow.up")
-                    .font(.body.weight(.bold))
-                    .foregroundStyle(BubbleColor.textColor(from: bubbleHex))
-                    .frame(width: 34, height: 34)
-                    .background(BubbleColor.color(from: bubbleHex), in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .transition(.scale(scale: 0.5).combined(with: .opacity))
-            .accessibilityLabel(Text("Send"))
-        } else {
-            Button {
-                Task { await voice.start() }
-            } label: {
-                Group {
-                    if voice.isRequestingPermission {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "mic.fill")
-                            .font(.body.weight(.semibold))
-                    }
+        Button {
+            if canSend { send() } else { Task { await voice.start() } }
+        } label: {
+            Group {
+                if voice.isRequestingPermission && !canSend {
+                    ProgressView()
+                } else {
+                    Image(systemName: canSend ? "arrow.up" : "mic.fill")
+                        .font(.body.weight(canSend ? .bold : .semibold))
+                        .contentTransition(.symbolEffect(.replace))
                 }
-                .foregroundStyle(.secondary)
-                .frame(width: 34, height: 34)
-                .contentShape(Circle())
             }
-            .buttonStyle(.plain)
-            .disabled(isSendBlocked || voice.isRequestingPermission)
-            .transition(.scale(scale: 0.5).combined(with: .opacity))
-            .accessibilityLabel(Text("Record a voice message"))
+            .foregroundStyle(canSend ? BubbleColor.textColor(from: bubbleHex) : Color.primary)
+            .frame(width: Self.barHeight, height: Self.barHeight)
+            .glassCircle(tint: canSend ? BubbleColor.color(from: bubbleHex) : nil)
+            .contentShape(Circle())
         }
+        .buttonStyle(.plain)
+        .disabled(!canSend && (isSendBlocked || voice.isRequestingPermission))
+        .accessibilityLabel(Text(canSend ? "Send" : "Record a voice message"))
     }
 
-    /// While recording or holding a recording: discard on the left, the
-    /// timer and its controls in the capsule.
+    /// While recording or holding a recording: discard on the left, the timer
+    /// and the sound in the capsule, and the controls on the right.
     private var voiceRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
             Button { voice.cancel() } label: {
                 Image(systemName: "trash")
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
                     .frame(width: Self.barHeight, height: Self.barHeight)
                     .glassCircle()
                     .contentShape(Circle())
@@ -329,72 +334,71 @@ struct ChatComposer: View {
             .accessibilityLabel(Text("Cancel"))
 
             HStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    if voice.isRecording {
-                        Circle()
-                            .fill(.red)
-                            .frame(width: 8, height: 8)
-                            .accessibilityHidden(true)
-                    }
-                    Text(verbatim: voiceTimerText)
-                        .font(.body.monospacedDigit())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                if voice.isRecording {
+                    Image(systemName: "circle.fill")
+                        .font(.system(size: 8))
+                        .foregroundStyle(.red)
+                        .symbolEffect(.pulse)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(voice.isRecording ? "Recording" : "Voice message ready"))
-                .accessibilityValue(Text(verbatim: voiceTimerText))
+                Text(verbatim: voiceTimerText)
+                    .font(.body.monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .foregroundStyle(voice.isRecording && voice.elapsedSeconds >= 50 ? Color.red : Color.primary)
+                SoundBars(levels: voice.levels, isRecording: voice.isRecording, color: BubbleColor.markColor(from: bubbleHex))
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: Self.barHeight, alignment: .leading)
+            .glassPill(cornerRadius: Self.barHeight / 2)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(voice.isRecording ? "Recording" : "Voice message ready"))
+            .accessibilityValue(Text(verbatim: voiceTimerText))
 
-                if !voice.isRecording {
-                    Button {
-                        Task { await voice.start() }
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.body.weight(.semibold))
-                            .frame(width: 34, height: 34)
-                            .background(Palette.surfaceSunken, in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isSendBlocked || isSendingAudio)
-                    .accessibilityLabel(Text("Record again"))
-                    .accessibilityHint(Text("Discards this recording and starts a new one."))
-                }
-
+            if !voice.isRecording {
                 Button {
-                    if voice.isRecording {
-                        voice.stop()
-                    } else if let audio = voice.recording, !isSendBlocked {
-                        isSendingAudio = true
-                        Task {
-                            if await onAudio(audio) { voice.cancel() }
-                            isSendingAudio = false
-                        }
-                    }
+                    Task { await voice.start() }
                 } label: {
-                    Group {
-                        if isSendingAudio {
-                            ProgressView()
-                                .tint(BubbleColor.textColor(from: bubbleHex))
-                        } else {
-                            Image(systemName: voice.isRecording ? "stop.fill" : "arrow.up")
-                                .font(.body.weight(.bold))
-                        }
-                    }
-                    .foregroundStyle(BubbleColor.textColor(from: bubbleHex))
-                    .frame(width: 34, height: 34)
-                    .background(BubbleColor.color(from: bubbleHex), in: Circle())
-                    .contentShape(Circle())
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: Self.barHeight, height: Self.barHeight)
+                        .glassCircle()
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .disabled(isSendingAudio || (!voice.isRecording && isSendBlocked))
-                .accessibilityLabel(Text(voice.isRecording ? "Stop" : (isSendingAudio ? "Sending" : "Send")))
+                .disabled(isSendBlocked || isSendingAudio)
+                .accessibilityLabel(Text("Record again"))
+                .accessibilityHint(Text("Discards this recording and starts a new one."))
             }
-            .padding(.leading, 16)
-            .padding(.trailing, 5)
-            .frame(minHeight: Self.barHeight)
-            .glassPill(cornerRadius: Self.barHeight / 2)
+
+            Button {
+                if voice.isRecording {
+                    voice.stop()
+                } else if let audio = voice.recording, !isSendBlocked {
+                    isSendingAudio = true
+                    Task {
+                        if await onAudio(audio) { voice.cancel() }
+                        isSendingAudio = false
+                    }
+                }
+            } label: {
+                Group {
+                    if isSendingAudio {
+                        ProgressView()
+                            .tint(BubbleColor.textColor(from: bubbleHex))
+                    } else {
+                        Image(systemName: voice.isRecording ? "stop.fill" : "arrow.up")
+                            .font(.body.weight(.bold))
+                    }
+                }
+                .foregroundStyle(BubbleColor.textColor(from: bubbleHex))
+                .frame(width: Self.barHeight, height: Self.barHeight)
+                .glassCircle(tint: BubbleColor.color(from: bubbleHex))
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isSendingAudio || (!voice.isRecording && isSendBlocked))
+            .accessibilityLabel(Text(voice.isRecording ? "Stop" : (isSendingAudio ? "Sending" : "Send")))
         }
     }
 
@@ -443,15 +447,21 @@ struct ChatComposer: View {
 
     private func replyBar(_ preview: ReplyPreview) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "arrowshape.turn.up.left.fill")
-                .font(.footnote)
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
+            
+            Button{
+                scrollToMessage(preview.messageID)}
+            label: {
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
 
-            ReplyQuote(preview: preview)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("Replying to \(preview.author): \(preview.snippet)"))
-
+                ReplyQuote(preview: preview)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("Replying to \(preview.author): \(preview.snippet)"))
+            }.contentShape(Rectangle())
+                
+          
             Button(action: onCancelReply) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.title3)
@@ -461,7 +471,7 @@ struct ChatComposer: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Cancel reply"))
-        }
+        }.buttonStyle(.plain)
         .padding(.leading, 14)
         .padding(.trailing, 0)
         .glassPill()

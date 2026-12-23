@@ -20,6 +20,7 @@ nonisolated struct Contact: Codable, Identifiable, Hashable, Sendable {
     var avatarFilename: String? = nil
     /// Display name the contact announced via a `profile` payload.
     var profileName: String? = nil
+    var phoneBookName: String? = nil
     var lanIP: String? = nil
     var lanPort: UInt16? = nil
     /// Auto-translate incoming messages in this chat into this language
@@ -54,6 +55,7 @@ nonisolated struct Contact: Codable, Identifiable, Hashable, Sendable {
     /// Name shown in the UI: user-given name wins, then announced profile name, then the phone.
     var displayName: String {
         if !name.isEmpty && name != phone { return name }
+        if let n = phoneBookName, !n.isEmpty { return n }
         if let p = profileName, !p.isEmpty { return p }
         return phone
     }
@@ -135,12 +137,15 @@ nonisolated enum MessageRoute: String, Codable, Sendable {
     case relay
     /// Hop by hop over the Bluetooth mesh, with no internet at all.
     case mesh
+    /// Straight to a paired iPhone over Wi-Fi Aware (iOS 26+).
+    case nearby
 
     /// Which route is the notable one when a message used more than one — a
     /// group fan-out that went partly direct, or a mesh copy the relay later
     /// carried as well. Higher wins; a message's route never downgrades.
     var precedence: Int {
         switch self {
+        case .nearby: return 4
         case .direct: return 3
         case .mesh:   return 2
         case .relay:  return 1
@@ -179,6 +184,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
     /// the file. Nil for messages saved before this was recorded.
     var imageWidth: Int? = nil
     var imageHeight: Int? = nil
+    var waitingFor: [String]? = nil
 
     init(id: String = UUID().uuidString,
          conversationID: String,
@@ -228,7 +234,12 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
         guard let imageWidth, let imageHeight, imageWidth > 0, imageHeight > 0 else { return nil }
         return CGSize(width: imageWidth, height: imageHeight)
     }
-
+    
+    var needsSending: Bool {
+        guard isFromMe, !isDeleted, status != .failed else { return false }
+        return status == .pending || waitingFor?.isEmpty == false
+    }
+    
     /// Counts toward an unread badge.
     var isUnreadIncoming: Bool { !isFromMe && !isRead && !isDeleted }
 
@@ -237,7 +248,7 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
     func remapped(toConversation newConversationID: String,
                   replacing oldPhone: String,
                   with newPhone: String) -> StoredMessage {
-        StoredMessage(id: id,
+        var copy = StoredMessage(id: id,
                       conversationID: newConversationID,
                       fromPhone: fromPhone == oldPhone ? newPhone : fromPhone,
                       toPhone: toPhone == oldPhone ? newPhone : toPhone,
@@ -256,7 +267,19 @@ nonisolated struct StoredMessage: Codable, Identifiable, Hashable, Sendable {
                       replyToID: replyToID,
                       route: route,
                       imageSize: imageSize)
+        copy.waitingFor = waitingFor?.map { $0 == oldPhone ? newPhone : $0}
+        return copy
     }
+}
+
+// MARK: – Pending Update
+
+nonisolated struct PendingUpdate: Codable, Identifiable, Sendable{
+    let id: String
+    let payload: ChatPayload
+    let createdAt: Date
+    var waitingFor: [String]
+    var sentOverMesh: [String] = []
 }
 
 // MARK: - File protection

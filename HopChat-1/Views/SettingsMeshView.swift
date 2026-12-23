@@ -2,14 +2,7 @@
 //  SettingsMeshView.swift
 //  HopChat-1
 //
-//  The user-facing switch for Bluetooth mesh delivery (contract §9).
-//
-//  The radio is not something the user drives directly: it comes up on its own
-//  when the phone has no internet and goes away again when it does. What this
-//  screen offers is consent — whether the phone may use Bluetooth at all, and
-//  whether it may carry other people's sealed mail — plus an honest picture of
-//  what is happening right now.
-//
+
 
 import SwiftUI
 import CoreBluetooth
@@ -21,74 +14,112 @@ struct SettingsMeshView: View {
     @AppStorage(AppConfig.Keys.meshEnabled) private var meshEnabled = true
 
     var body: some View {
-        Form {
-            Group {
-                Section {
-                    Toggle(isOn: Binding(get: { meshEnabled },
-                                         set: { kad.setMeshEnabled($0) })) {
-                        Label("Send over Bluetooth", systemImage: "dot.radiowaves.left.and.right")
-                    }
-                } footer: {
-                    Text("""
-                         With no Wi-Fi and no mobile data, hoppin can pass a \
-                         message to nearby phones over Bluetooth until it \
-                         reaches the person you sent it to. It is switched on \
-                         only while you are offline.
-                         """)
+        CardPage(String(localized: "Bluetooth mesh")) { revealed in
+            CardSection(footnote: Text("""
+                                       With no Wi-Fi and no mobile data, hoppin can pass a \
+                                       message to nearby phones over Bluetooth until it \
+                                       reaches the person you sent it to. It is switched on \
+                                       only while you are offline.
+                                       """)) {
+                Toggle(isOn: Binding(get: { meshEnabled },
+                                     set: { kad.setMeshEnabled($0) })) {
+                    CardRowLabel("Send over Bluetooth", symbol: RouteSymbol.mesh)
                 }
-
-                if meshEnabled {
-                    Section {
-                        LabeledContent {
-                            Text(statusText).foregroundStyle(.secondary)
-                        } label: {
-                            Text("Status")
-                        }
-                        if mesh.isRunning {
-                            LabeledContent {
-                                Text("\(mesh.linkCount)").monospacedDigit()
-                            } label: {
-                                Text("Phones nearby")
-                            }
-                        }
-                        if mesh.bluetoothState == .unauthorized || mesh.bluetoothState == .poweredOff {
-                            Button {
-                                openSystemSettings()
-                            } label: {
-                                Text("Open Settings")
-                            }
-                        }
-                    } header: {
-                        Text("Right now")
-                    }
-
-                    Section {
-                        Text("""
-                             Messages stay sealed the whole way. A phone that \
-                             carries one cannot read it, cannot tell who sent \
-                             it and cannot tell who it is for. It only knows \
-                             it is passing something along, which is what \
-                             makes the hop work at all.
-                             """)
-                        Text("""
-                             Photos still need Wi-Fi or mobile data; they are \
-                             too large to hop. Messages can take a while to \
-                             arrive and may not arrive at all if nobody comes \
-                             close enough. As soon as you are back online, \
-                             anything unconfirmed is sent the normal way.
-                             """)
-                    } header: {
-                        Text("What to expect")
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                }
+                .cardRow()
             }
-            .backdropListRows()
+            .rise(1, revealed)
+
+            if meshEnabled {
+                if needsBluetooth { bluetoothNotice.rise(2, revealed) }
+                facts.rise(2, revealed)
+                journey.rise(3, revealed)
+                expectations.rise(4, revealed)
+            }
         }
-        .appBackground()
-        .navigationTitle(Text("Bluetooth mesh"))
-        .navigationBarTitleDisplayMode(.inline)
+        .animation(.snappy, value: meshEnabled)
+    }
+
+    // MARK: - Right now
+
+    private var needsBluetooth: Bool {
+        mesh.bluetoothState == .unauthorized || mesh.bluetoothState == .poweredOff
+    }
+
+    private var bluetoothNotice: some View {
+        GlassCard(wash: Palette.warnSoft) {
+            HStack(spacing: 8) {
+                CardRowLabel(Text(statusText), symbol: "exclamationmark.triangle.fill",
+                             symbolTint: Palette.warn)
+                Spacer(minLength: 8)
+                Button("Open Settings") { openSystemSettings() }
+                    .buttonStyle(CardChipButtonStyle())
+            }
+            .cardRow()
+        }
+    }
+
+    private var facts: some View {
+        CardFacts {
+            CardFact(symbol: "dot.radiowaves.left.and.right", title: "Right now", value: statusText)
+            CardFact(symbol: "iphone", title: "Phones nearby",
+                     value: mesh.isRunning ? "\(mesh.linkCount)" : "–")
+        }
+    }
+
+    // MARK: - How it works
+
+    /// You, two phones that only see a sealed message, and the other person.
+    private var journey: some View {
+        CardSection(title: "How a message travels") {
+            VStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    stop("person.fill", filled: true)
+                    hop
+                    stop("lock.fill", filled: false)
+                    hop
+                    stop("lock.fill", filled: false)
+                    hop
+                    stop("person.fill", filled: true)
+                }
+                .accessibilityHidden(true)
+                Text("Messages stay sealed the whole way. A phone that carries one cannot read it, or tell who sent it or who it is for.")
+                    .font(.footnote)
+                    .foregroundStyle(Palette.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+        }
+    }
+
+    private func stop(_ symbol: String, filled: Bool) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(filled ? Color.white : Palette.ink)
+            .frame(width: 40, height: 40)
+            .background(filled ? Palette.violet : Palette.ink.opacity(0.07), in: Circle())
+    }
+
+    private var hop: some View {
+        DashedLine()
+            .stroke(Palette.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [2, 6]))
+            .frame(height: 2)
+    }
+
+    private var expectations: some View {
+        CardSection(title: "What to expect") {
+            CardInfoRow(CardRowLabel("Photos wait for internet",
+                                     subtitle: Text("They are too large to hop."),
+                                     symbol: "photo"))
+            CardDivider()
+            CardInfoRow(CardRowLabel("It can take a while",
+                                     subtitle: Text("And may not arrive at all if nobody comes close enough."),
+                                     symbol: "clock"))
+            CardDivider()
+            CardInfoRow(CardRowLabel("Back online",
+                                     subtitle: Text("Anything unconfirmed is sent the normal way."),
+                                     symbol: "wifi"))
+        }
     }
 
     private var statusText: String {
@@ -110,6 +141,16 @@ struct SettingsMeshView: View {
     private func openSystemSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
+    }
+}
+
+/// A straight line across, for a dashed stroke.
+struct DashedLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        }
     }
 }
 

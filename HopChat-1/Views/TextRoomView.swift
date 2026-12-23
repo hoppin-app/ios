@@ -54,11 +54,14 @@ struct TextRoomView: View {
     @ObservedObject private var trust = TrustStore.shared
 
     @State private var fullScreenPhotos: PhotoViewerItem?
-    @State private var showGroupDetail = false
-    @State private var showContactDetail = false
+    /// The contact or group card over the chat. Pass it on, don't read it in
+    /// this view's body: that would redraw the whole chat with the card.
+    @State private var cards = ChatCards()
     /// A group member whose card is open, from tapping their photo.
     @State private var memberCard: Contact?
     @State private var showSaveContact = false
+    @State private var canAskForContacts = PhoneBook.canAsk
+    @State private var canReadContacts = PhoneBook.canRead
     @State private var contactName = ""
     @State private var saveContactError: String?
     @State private var voiceSendError: String?
@@ -69,11 +72,8 @@ struct TextRoomView: View {
     @Namespace private var photoZoom
     @State private var pendingDeleteForEveryone: StoredMessage?
 
-    // Swipe right on a bubble → reply; swipe left anywhere → reveal every time.
-    @State private var replyingToID: String?
-    /// Swipe-to-reply and swipe-to-see-time. Kept in an observable object
-    /// that only the rows read: as plain state, each drag frame redrew the
-    /// whole chat.
+    @State private var reply = ReplyState()
+
     @State private var swipe = MessageSwipe()
     @State private var scrollTarget: String?
     /// Which card is in front of each photo stack, by the stack's row id.
@@ -150,7 +150,7 @@ struct TextRoomView: View {
     }
 
     private var isSendBlocked: Bool {
-        !keyChangePhones.isEmpty || (isGroup && group?.isActive != true)
+        !keyChangePhones.isEmpty || (isGroup && group?.isActive != true) || contact?.isBlocked == true
     }
 
     private var title: String {
@@ -276,11 +276,14 @@ struct TextRoomView: View {
         .modifier(BottomBar {
             VStack(spacing: 8) {
                 banners
+                    .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
                 ChatComposer(isSendBlocked: isSendBlocked,
                              blockedReason: blockedReason,
                              placeholder: String(localized: "Message"),
-                             replyContext: replyingToID.map { replyPreview(for: $0) },
-                             onCancelReply: { withAnimation(.snappy) { replyingToID = nil } },
+                             reply: reply,
+                             onCancelReply: { withAnimation(.snappy) { reply.preview = nil } },
+                             scrollToMessage: { scrollTarget = $0 },
                              conversationLanguage: translateLanguage,
                              onSend: send,
                              onImage: sendImage,
@@ -291,9 +294,10 @@ struct TextRoomView: View {
         .appBackground()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for:.navigationBar)
-        .contactDetailBloom(contact: cardContact,
-                            isPresented: $showContactDetail,
-                            namespace: contactAvatar)
+        .modifier(ChatCardPanels(cards: cards,
+                                 contact: cardContact,
+                                 groupID: group?.id,
+                                 namespace: contactAvatar))
         .fullScreenCover(item: $fullScreenPhotos) { item in
             FullScreenImageViewer(urls: item.urls,
                                   startIndex: item.startIndex,
@@ -305,9 +309,6 @@ struct TextRoomView: View {
                 .navigationTransition(.zoom(sourceID: item.sourceID, in: photoZoom))
         }
         .sheet(item: $memberCard) { ContactDetailSheet(contact: $0) }
-        .groupDetailBloom(groupID: group?.id,
-                          isPresented: $showGroupDetail,
-                          namespace: contactAvatar)
         .alert("Delete for everyone?",
                isPresented: Binding(get: { pendingDeleteForEveryone != nil },
                                     set: { if !$0 { pendingDeleteForEveryone = nil } })) {
@@ -349,8 +350,11 @@ struct TextRoomView: View {
             NotificationService.shared.activeConversationID = conversationID
             kad.markRead(conversationID: conversationID)
             Task { await kad.translateMissing(in: conversationID) }
+            // Keeps a Wi-Fi Aware link to their iPhone, if it's paired.
+            if !isGroup { kad.nearbyChatOpened(conversationID) }
         }
         .onDisappear {
+            if !isGroup { kad.nearbyChatClosed(conversationID) }
             if NotificationService.shared.activeConversationID == conversationID {
                 NotificationService.shared.activeConversationID = nil
             }
@@ -493,9 +497,10 @@ struct TextRoomView: View {
                         // anchor doesn't fire: keep the newest message in view.
                         // Never mid-scroll, or it yanks the thread away from
                         // the reader's finger.
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            scrollPosition.scrollTo(edge: .bottom)
-                        }
+                        // Not animated here: an opening bar already changes
+                        // the inset on every frame. Starting an animation on
+                        // each of them left the messages chasing the bar.
+                        scrollPosition.scrollTo(edge: .bottom)
                     } else if new.fits, new.offTop, scrollFlags.isIdle {
                         // A short thread got pushed off the top: put it back.
                         withAnimation(.easeOut(duration: 0.2)) {
@@ -555,13 +560,13 @@ struct TextRoomView: View {
                                onBack: { dismiss() },
                                onTapTitle: {
                                    if isGroup {
-                                       withAnimation(.contactBloom) { showGroupDetail = true }
+                                       withAnimation(.contactBloom) { cards.group = true }
                                    } else if cardContact != nil {
-                                       withAnimation(.contactBloom) { showContactDetail = true }
+                                       withAnimation(.contactBloom) { cards.contact = true }
                                    }
                                },
                                avatarNamespace: contactAvatar,
-                               hidesAvatar: showContactDetail || showGroupDetail){translateMenu}
+                               cards: cards){translateMenu}
                 })
             }
         }
@@ -614,7 +619,7 @@ struct TextRoomView: View {
             replyPreview: message.replyToID.map { replyPreview(for: $0) },
             showsFooter: showsFooter ?? (message.id == messages.last?.id),
             showsOriginal: showingOriginal.contains(message.id),
-            isOffline: kad.connectionState != .online,
+            isOffline: isOffline,
             onTapImage: { url in
                 if let album, let index = album.urls.firstIndex(of: url) {
                     fullScreenPhotos = PhotoViewerItem(urls: album.urls, startIndex: index,
@@ -628,7 +633,8 @@ struct TextRoomView: View {
             onRetry: { retry(message) },
             onTapReply: { scrollTarget = $0 },
             onTapAvatar: { openMemberCard(message.fromPhone) },
-            album: album
+            album: album,
+            reply: reply
         )
         .contextMenu { menu(for: message) }
     }
@@ -666,10 +672,14 @@ struct TextRoomView: View {
         let album = PhotoAlbum(urls: photos.compactMap { $0.imageFilename.map { store.imageURL($0) } },
                                front: frontBinding,
                                zoomID: id)
-        return bubble(for: front, startsRun: startsRun,
-                      album: album,
-                      showsFooter: photos.contains { $0.id == messages.last?.id })
-            .accessibilityAction(named: Text("Reply")) { startReply(to: front) }
+        return SwipeableRow(messageID: id, swipe: swipe, replyThreshold: Self.replyThreshold, timeRevealWidth: Self.timeRevealWidth) {
+            bubble(for: front, startsRun: startsRun,
+                   album: album,
+                   showsFooter: photos.contains { $0.id == messages.last?.id})
+        } time: {
+            revealedTime(for: front)
+        }
+        .accessibilityAction (named: Text("Reply")) {startReply(to: front)}
     }
 
     private func revealedTime(for message: StoredMessage) -> some View {
@@ -723,7 +733,7 @@ struct TextRoomView: View {
 
     private func startReply(to message: StoredMessage) {
         guard canReply(to: message) else { return }
-        withAnimation(.snappy) { replyingToID = message.id }
+        withAnimation(.snappy) { reply.preview = replyPreview(for: message.id) }
     }
 
     private func replyPreview(for id: String) -> ReplyPreview {
@@ -833,32 +843,27 @@ struct TextRoomView: View {
                 phone: ConversationNaming.name(for: phone, store: store),
                 onVerify: {
                     if isGroup {
-                        withAnimation(.contactBloom) { showGroupDetail = true }
+                        withAnimation(.contactBloom) { cards.group = true }
                     } else {
-                        withAnimation(.contactBloom) { showContactDetail = true }
+                        withAnimation(.contactBloom) { cards.contact = true }
                     }
                 },
                 onAccept: {
                     Task { await kad.acceptKeyChange(phone: phone) }
                 }
             )
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .padding(.horizontal, 16)
-        } /*else if group?.isActive == false {
-            inlineNote(icon: "rectangle.portrait.and.arrow.right",
-                       text: String(localized: "You left this group."),
-                       tint: .secondary)
-        }*/ else if !isEncryptionReady {
+        } else if !isEncryptionReady {
             inlineNote(icon: "lock.trianglebadge.exclamationmark",
                        text: String(localized: "Can't encrypt yet: verifying \(title)'s keys."),
                        tint: Palette.warn)
-        } else if kad.connectionState != .online {
+        } else if isOffline {
             if allParticipantsNearby {
-                inlineNote(icon: "dot.radiowaves.left.and.right",
+                inlineNote(icon: RouteSymbol.localNetwork,
                            text: String(localized: "Sending directly (P2P)."),
                            tint: .secondary)
             } else if anyParticipantNearby {
-                inlineNote(icon: "wifi.exclamationmark",
+                inlineNote(icon: "network.slash",
                            text: String(localized: "No internet: nearby members get messages now, the rest when you're back online."),
                            tint: .secondary)
             } else if hasPendingMedia {
@@ -867,15 +872,17 @@ struct TextRoomView: View {
                 inlineNote(icon: "photo.badge.exclamationmark",
                            text: String(localized: "Photos and voice messages need Wi-Fi or mobile data. They'll send when you're back online."),
                            tint: .secondary)
+            } else if MeshNode.shared.isRunning {
+                inlineNote(icon: RouteSymbol.mesh, text: String(localized: "No internet. With Bluetooth on, your texts can still go through phones nearby."), tint: .secondary)
             } else {
-                inlineNote(icon: "wifi.slash",
+                inlineNote(icon: "network.slash",
                            text: String(localized: "Messages will send when you're back online."),
                            tint: .secondary)
             }
         }
         if let contact, !contact.isSaved, messages.contains(where: { !$0.isFromMe }) {
             Button {
-                contactName = contact.profileName ?? ""
+                contactName = contact.phoneBookName ?? contact.profileName ?? ""
                 showSaveContact = true
             } label: {
                 Label("Save Contact", systemImage: "person.crop.circle.badge.plus")
@@ -890,7 +897,38 @@ struct TextRoomView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .disabled(savingContact)
+            
+            if canAskForContacts || canReadContacts {
+                Button {
+                    Task { await findInPhoneBook(contact.phone) }
+                } label: {
+                    Label("Find in iPhone contacts", systemImage: "person.crop.circle.badge.questionmark")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 40)
+                        .glassPill(interactive: true)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+            }
         }
+    }
+    
+    private func findInPhoneBook(_ phone: String) async {
+        let allowed = await PhoneBook.ask()
+        
+        canAskForContacts = PhoneBook.canAsk
+        canReadContacts = PhoneBook.canRead
+        
+        guard allowed else { return }
+        let name = await Task.detached { PhoneBook.name(for: phone)}.value
+        store.setPhoneBookName(phone: phone, name: name)
+        
+        contactName = name ?? contact?.profileName ?? ""
+        showSaveContact = true
     }
 
     /// One of ours is a photo that has not gone anywhere yet.
@@ -911,16 +949,28 @@ struct TextRoomView: View {
         .padding(.vertical, 8)
         .glassPill()
         .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .combine)
     }
 
+    private var isOffline: Bool {
+        switch kad.connectionState {
+        case .online, .connecting: return false
+        case .offline, .error: return true
+        }
+    }
+    
     private var blockedReason: String? {
+        if contact?.isBlocked == true {
+            return String(localized: "You've blocked this contact.")
+        }
+        
         if !keyChangePhones.isEmpty {
             return String(localized: "Review the security code change before sending.")
         }
+       
         if group?.isActive == false {
-            return String(localized: "You left left this group.")
+            return String(localized: "You left this group.")
         }
         return nil
     }
@@ -949,25 +999,25 @@ struct TextRoomView: View {
 
     private func send(_ body: String) {
         guard !body.isEmpty, !isSendBlocked else { return }
-        let replyTo = replyingToID
-        replyingToID = nil
+        let replyTo = reply.preview?.messageID
+        reply.preview = nil
         Task { await kad.sendText(body, to: conversationID, replyingTo: replyTo) }
     }
 
     private func sendImage(_ jpeg: Data) {
         guard !isSendBlocked else { return }
-        let replyTo = replyingToID
-        replyingToID = nil
+        let replyTo = reply.preview?.messageID
+        reply.preview = nil
         Task { await kad.sendImage(jpeg, to: conversationID, replyingTo: replyTo) }
     }
 
     private func sendAudio(_ audio: Data) async -> Bool {
         guard !isSendBlocked else { return false }
-        let replyTo = replyingToID
+        let replyTo = reply.preview?.messageID
         kad.lastError = nil
         let saved = await kad.sendAudio(audio, to: conversationID, replyingTo: replyTo)
         if saved {
-            replyingToID = nil
+            reply.preview = nil
         } else {
             voiceSendError = kad.lastError ?? String(localized: "Couldn't save that voice message.")
         }
@@ -990,6 +1040,23 @@ private struct ThreadFit: Equatable {
     var offTop: Bool
     var bottomInset: CGFloat
     var nearBottom: Bool
+}
+
+// MARK: - Cards over the chat
+
+/// Presents the contact and group cards. Its own modifier so that it, not the
+/// chat around it, is what reads `cards` and redraws when one opens.
+private struct ChatCardPanels: ViewModifier {
+    @Bindable var cards: ChatCards
+    let contact: Contact?
+    let groupID: String?
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        content
+            .contactDetailBloom(contact: contact, isPresented: $cards.contact, namespace: namespace)
+            .groupDetailBloom(groupID: groupID, isPresented: $cards.group, namespace: namespace)
+    }
 }
 
 // MARK: - Swipe rows
@@ -1095,9 +1162,11 @@ private struct BottomBar<Bar: View>: ViewModifier {
     @ViewBuilder let bar: Bar
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
+            // Not a safeAreaBar: that one ignores taps outside the bar, where
+            // the attachment panel floats.
             content
-                .safeAreaBar(edge: .bottom, spacing: 0) { bar }
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
+                .safeAreaInset(edge: .bottom, spacing: 0) { bar }
+                .scrollEdgeEffectHidden(true, for: .bottom)
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) { bar }
         }

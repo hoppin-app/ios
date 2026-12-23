@@ -111,12 +111,12 @@ struct SettingsView: View {
                 }
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                chevron
+                CardChevron()
             }
             .padding(.leading, 12)
             .padding(.trailing, 18)
             .frame(minHeight: 72)
-            .settingsPill(plain: theme == .plain, cornerRadius: 28, interactive: true)
+            .cardSurface(cornerRadius: 28, interactive: true)
         }
         .buttonStyle(.plain)
         .padding(.top, 4)
@@ -137,13 +137,13 @@ struct SettingsView: View {
 
     private var privacySection: some View {
         Group {
-            sectionLabel("Privacy")
-            card {
+            CardLabel("Privacy")
+            GlassCard {
                 link(.privacy, "Privacy & Security", symbol: "lock.shield")
-                rowDivider
+                CardDivider()
                 link(.notifications, "Notifications", symbol: "bell.badge")
-                rowDivider
-                link(.mesh, "Bluetooth mesh", symbol: "dot.radiowaves.left.and.right")
+                CardDivider()
+                link(.mesh, "Bluetooth mesh", symbol: RouteSymbol.mesh)
             }
         }
     }
@@ -152,28 +152,26 @@ struct SettingsView: View {
 
     private var appearanceSection: some View {
         Group {
-            sectionLabel("Look")
-            card {
+            CardLabel("Look")
+            GlassCard {
                 link(.background, "Background", symbol: "paintpalette", value: theme.title)
-                rowDivider
+                CardDivider()
                 link(.bubbleColor, "Bubble colour", symbol: "bubble.right", value: bubbleName,
                      accessory: AnyView(bubbleDots))
-                rowDivider
+                CardDivider()
                 link(.language, "Language", symbol: "character.bubble",
                      value: (AppLanguage(rawValue: languageRaw) ?? .system).title)
                 if hasMovingBackground {
-                    rowDivider
+                    CardDivider()
                     Toggle(isOn: $animatedBackground) {
-                        rowLabel("Animated background", symbol: "wind")
+                        CardRowLabel("Animated background", symbol: "wind")
                     }
-                    .padding(.leading, 10)
-                    .padding(.trailing, 16)
-                    .frame(minHeight: 54)
+                    .cardRow()
                 }
             }
-            footnote(Text("Auto-translate is set per chat: tap \(Image(systemName: "translate")) at the top of a chat. It runs on this phone."))
+            CardFootnote(Text("Auto-translate is set per chat: tap \(Image(systemName: "translate")) at the top of a chat. It runs on this phone."))
             if hasMovingBackground {
-                footnote(Text("The background also stays still with Reduce Motion or Low Power Mode on."))
+                CardFootnote(Text("The background also stays still with Reduce Motion or Low Power Mode on."))
             }
         }
     }
@@ -203,22 +201,22 @@ struct SettingsView: View {
 
     private var accountSection: some View {
         Group {
-            sectionLabel("Account")
-            card {
+            CardLabel("Account")
+            GlassCard {
                 ShareLink(item: AppConfig.inviteURL,
                           subject: Text("Join me on hoppin"),
                           message: Text("Let's chat on hoppin. Messages are end-to-end encrypted.")) {
                     pillRow("Invite a friend", symbol: "square.and.arrow.up")
                 }
-                .buttonStyle(SettingsRowButtonStyle())
+                .buttonStyle(CardRowButtonStyle())
                 .accessibilityHint(Text("Opens the share sheet with a link to hoppin"))
-                rowDivider
+                CardDivider()
                 link(.changeNumber, "Change phone number", symbol: "phone.arrow.up.right")
-                rowDivider
+                CardDivider()
                 NavigationLink(value: SettingsPage.deleteAccount) {
                     pillRow("Delete account", symbol: "trash", tint: .red, showsChevron: false)
                 }
-                .buttonStyle(SettingsRowButtonStyle())
+                .buttonStyle(CardRowButtonStyle())
                 .accessibilityHint(Text("Permanently deletes your account, messages and keys"))
             }
         }
@@ -246,71 +244,11 @@ struct SettingsView: View {
 
     // MARK: - Rows
 
-    /// One section's rows in a single glass card.
-    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 0) { content() }
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .settingsPill(plain: theme == .plain, cornerRadius: 26)
-    }
-
-    /// A hairline between rows, starting under the title so the icons stand
-    /// on their own.
-    private var rowDivider: some View {
-        Rectangle()
-            .fill(Palette.hairline)
-            .frame(height: 1)
-            .padding(.leading, 56)
-            .accessibilityHidden(true)
-    }
-
-    private func sectionLabel(_ title: LocalizedStringKey) -> some View {
-        Text(title)
-            .font(.caption2.weight(.semibold))
-            .textCase(.uppercase)
-            .tracking(0.8)
-            .foregroundStyle(Palette.muted)
-            .padding(.horizontal, 16)
-            .padding(.top, 18)
-            .padding(.bottom, 2)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private func footnote(_ text: Text) -> some View {
-        text
-            .font(.footnote)
-            .foregroundStyle(Palette.muted)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-    }
-
-    private var chevron: some View {
-        Image(systemName: "chevron.forward")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Palette.muted)
-            .accessibilityHidden(true)
-    }
-
-    /// The icon in its little circle, then the title.
-    private func rowLabel(_ title: LocalizedStringKey, symbol: String,
-                          tint: Color = Palette.ink) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .frame(width: 34, height: 34)
-                .background(Palette.ink.opacity(0.07), in: Circle())
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.body)
-        }
-        .foregroundStyle(tint)
-    }
-
     private func pillRow(_ title: LocalizedStringKey, symbol: String,
                          value: String? = nil, tint: Color = Palette.ink,
                          showsChevron: Bool = true, accessory: AnyView? = nil) -> some View {
         HStack(spacing: 8) {
-            rowLabel(title, symbol: symbol, tint: tint)
+            CardRowLabel(title, symbol: symbol, tint: tint)
             Spacer(minLength: 8)
             accessory
             if let value {
@@ -319,7 +257,7 @@ struct SettingsView: View {
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
             }
-            if showsChevron { chevron }
+            if showsChevron { CardChevron() }
         }
         .padding(.leading, 10)
         .padding(.trailing, 18)
@@ -332,7 +270,7 @@ struct SettingsView: View {
         NavigationLink(value: page) {
             pillRow(title, symbol: symbol, value: value, accessory: accessory)
         }
-        .buttonStyle(SettingsRowButtonStyle())
+        .buttonStyle(CardRowButtonStyle())
     }
 
     // MARK: - Pages
@@ -363,41 +301,12 @@ struct SettingsView: View {
     @ViewBuilder
     private var developerSection: some View {
         #if DEBUG
-        sectionLabel("Developer")
-        card {
+        CardLabel("Developer")
+        GlassCard {
             link(.developer, "Developer", symbol: "hammer")
         }
-        footnote(Text("Debug builds only. Not present in the App Store build."))
+        CardFootnote(Text("Debug builds only. Not present in the App Store build."))
         #endif
-    }
-}
-
-extension View {
-    /// A settings row's capsule: glass over the lava, and the website's
-    /// surface card on the plain page, where glass would have nothing to
-    /// show through it.
-    @ViewBuilder func settingsPill(plain: Bool, cornerRadius: CGFloat = 27,
-                                   interactive: Bool = false) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if plain {
-            background {
-                shape.fill(Palette.surface)
-                    .shadow(color: Palette.shadow.opacity(0.5), radius: 10, y: 4)
-            }
-            .overlay(shape.stroke(Palette.hairline, lineWidth: 1))
-        } else {
-            glassPill(cornerRadius: cornerRadius, interactive: interactive)
-        }
-    }
-}
-
-/// A row inside a settings card: a faint ink wash while it is pressed, as
-/// the card itself doesn't move.
-private struct SettingsRowButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(Palette.ink.opacity(configuration.isPressed ? 0.06 : 0))
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 

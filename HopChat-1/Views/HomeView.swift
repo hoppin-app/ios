@@ -75,6 +75,31 @@ enum ConversationNaming {
 
 // MARK: - Chat list
 
+/// One action in the selection bar: its icon over its name, faded while there
+/// is nothing it could act on.
+private struct SelectionLabel: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    let color: Color
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .medium))
+                .frame(height: 24)
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(color)
+        .opacity(isEnabled ? 1 : 0.35)
+        .frame(maxWidth: .infinity, minHeight: 60)
+        .contentShape(Rectangle())
+    }
+}
+
 struct ChatListView: View {
 
     @StateObject private var store = ConversationStore.shared
@@ -85,11 +110,15 @@ struct ChatListView: View {
     @State private var showCompose = false
     @State private var conversationToDelete: ConversationSummary?
     @State private var groupToLeave: ConversationSummary?
+    @State private var contactToBlock: ConversationSummary?
 
     @State private var isSelecting = false
     @State private var selection: Set<String> = []
     @State private var showingArchived = false
     @State private var confirmBulkDelete = false
+    /// The profile picture opened by tapping a row's avatar.
+    @State private var avatarPhoto: AvatarPhoto?
+    @Namespace private var avatarZoom
 
     var body: some View {
         // Built once per redraw: it walks every thread, and the empty check,
@@ -108,7 +137,7 @@ struct ChatListView: View {
             // sits there) nor in select mode (its action bar does). Set from
             // the path so it slides back as the pop starts.
             .toolbar(path.isEmpty && !isSelecting ? .visible : .hidden, for: .tabBar)
-            .navigationTitle(showingArchived ? Text("Archived") : Text("Chats"))
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) { leadingToolbar(visible) }
@@ -144,6 +173,10 @@ struct ChatListView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Messages in these chats will be removed from this device. This can't be undone.")
+            }
+            .fullScreenCover(item: $avatarPhoto) { photo in
+                ZoomableImageViewer(url: photo.url, title: photo.title)
+                    .navigationTransition(.zoom(sourceID: photo.id, in: avatarZoom))
             }
             .searchable(text: $searchText, prompt: Text("Search chats"))
             .navigationDestination(for: String.self) { conversationID in
@@ -188,6 +221,21 @@ struct ChatListView: View {
             } message: {
                 Text("You'll stop receiving messages from this group. Do you want to keep the chat history?")
             }
+            .alert("Block \(contactToBlock?.title ?? "")?",
+                   isPresented: Binding(get: { contactToBlock != nil },
+                                        set: { if !$0 { contactToBlock = nil } })) {
+                       Button("Block", role:.destructive) {
+                           if let phone = contactToBlock?.peerPhone {
+                               kad.block(phone: phone)
+                               Log.ui.info("Contact blocked from the chat preview")
+                           }
+                           contactToBlock = nil
+                       }
+                       Button("Cancel", role: .cancel) { contactToBlock = nil }
+                   } message: {
+                       Text("Their messages won't reach you. They aren't told that you blocked them.")
+                   }
+            
             .onAppear {
                 NotificationService.shared.setBadge(store.totalUnreadCount)
             }
@@ -196,6 +244,12 @@ struct ChatListView: View {
                 open(conversationID)
             }
         }
+    }
+
+    /// Counts the picked chats in select mode.
+    private var title: Text {
+        if isSelecting, !selection.isEmpty { return Text("\(selection.count) selected") }
+        return showingArchived ? Text("Archived") : Text("Chats")
     }
 
     // MARK: Menu and selection
@@ -250,44 +304,42 @@ struct ChatListView: View {
         }
     }
 
+    /// The actions for the picked chats, floating where the tab bar was.
     private func selectionBar(_ visible: [ConversationSummary]) -> some View {
         let empty = selection.isEmpty
         let hasUnread = visible.contains { selection.contains($0.id) && $0.unread > 0 }
-        return HStack {
+        return HStack(spacing: 0) {
             Button {
                 store.setArchived(!showingArchived, for: Array(selection))
                 endSelecting()
             } label: {
-                Label(showingArchived ? "Unarchive" : "Archive",
-                      systemImage: showingArchived ? "tray.and.arrow.up" : "archivebox")
+                SelectionLabel(title: showingArchived ? "Unarchive" : "Archive",
+                               symbol: showingArchived ? "tray.and.arrow.up" : "archivebox",
+                               color: Palette.ink)
             }
             .disabled(empty)
-
-            Spacer()
 
             Button {
                 for id in selection { kad.markRead(conversationID: id) }
                 endSelecting()
             } label: {
-                Label("Read", systemImage: "envelope.open")
+                SelectionLabel(title: "Read", symbol: "envelope.open", color: Palette.ink)
             }
             .disabled(empty || !hasUnread)
-
-            Spacer()
 
             Button(role: .destructive) {
                 confirmBulkDelete = true
             } label: {
-                Label("Delete", systemImage: "trash")
+                SelectionLabel(title: "Delete", symbol: "trash", color: .red)
             }
             .disabled(empty)
         }
-        .labelStyle(.titleAndIcon)
-        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: 420)
+        .glassCapsule()
         .padding(.horizontal, 24)
-        .padding(.vertical, 14)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .padding(.bottom, 8)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
@@ -383,11 +435,12 @@ struct ChatListView: View {
                     }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive) {
+                    Button {
                         conversationToDelete = conversation
                     } label: {
                         Label("Delete", systemImage: "trash")
                     }
+                    .tint(.red)
 
                     if let groupID = conversation.groupID,
                        store.group(id: groupID)?.isActive == true {
@@ -397,10 +450,9 @@ struct ChatListView: View {
                             Label("Leave", systemImage: "rectangle.portrait.and.arrow.right")
                         }
                         .tint(.orange)
-                    } else if let phone = conversation.peerPhone, !conversation.isBlocked {
+                    } else if conversation.peerPhone != nil, !conversation.isBlocked {
                         Button {
-                            kad.block(phone: phone)
-                            Log.ui.info("Contact blocked from the chat list")
+                            contactToBlock = conversation
                         } label: {
                             Label("Block", systemImage: "hand.raised")
                         }
@@ -417,8 +469,15 @@ struct ChatListView: View {
     /// (A `List(selection:)` would swallow the taps that open chats.)
     @ViewBuilder
     private func row(for conversation: ConversationSummary) -> some View {
+        // Tapping the avatar shows the profile picture instead of opening the
+        // chat, when there is one and the list isn't selecting.
+        let onTapAvatar: (() -> Void)? = isSelecting ? nil : conversation.avatarURL.map { url in
+            { avatarPhoto = AvatarPhoto(id: conversation.id, url: url, title: conversation.title) }
+        }
         let content = ChatListRow(conversation: conversation,
-                                  presence: conversation.peerPhone.flatMap { kad.presenceMap[$0] })
+                                  presence: conversation.peerPhone.flatMap { kad.presenceMap[$0] },
+                                  onTapAvatar: onTapAvatar,
+                                  avatarZoom: avatarZoom)
         if isSelecting {
             let isSelected = selection.contains(conversation.id)
             Button {
@@ -446,6 +505,61 @@ struct ChatListView: View {
                     .opacity(0)
                 content
             }
+            // Long-press: peek at the chat without opening it (and without
+            // marking it read), with the row's actions underneath.
+            .contextMenu {
+                previewMenu(for: conversation)
+            } preview: {
+                ChatPreview(conversation: conversation, store: store)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func previewMenu(for conversation: ConversationSummary) -> some View {
+        Button {
+            path.append(conversation.id)
+        } label: {
+            Label("Open", systemImage: "bubble.left.and.bubble.right")
+        }
+
+        if conversation.unread > 0 {
+            Button {
+                kad.markRead(conversationID: conversation.id)
+            } label: {
+                Label("Mark as Read", systemImage: "envelope.open")
+            }
+        }
+
+        Button {
+            store.setArchived(!conversation.isArchived, for: [conversation.id])
+        } label: {
+            if conversation.isArchived {
+                Label("Unarchive", systemImage: "tray.and.arrow.up")
+            } else {
+                Label("Archive", systemImage: "archivebox")
+            }
+        }
+
+        if let groupID = conversation.groupID,
+           store.group(id: groupID)?.isActive == true {
+            Button(role: .destructive) {
+                groupToLeave = conversation
+            } label: {
+                Label("Leave Group", systemImage: "rectangle.portrait.and.arrow.right")
+            }
+        } else if conversation.peerPhone != nil, !conversation.isBlocked {
+            Button(role: .destructive) {
+                contactToBlock = conversation
+            } label: {
+                Label("Block", systemImage: "hand.raised")
+            }
+        }
+
+        Button(role: .destructive) {
+            conversationToDelete = conversation
+        } label: {
+            Label("Delete Chat", systemImage: "trash")
         }
     }
 
@@ -465,7 +579,7 @@ struct ChatListView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         case .offline:
-            Label("Offline", systemImage: "wifi.slash")
+            Label("Offline", systemImage: "network.slash")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         case .error(let message):
@@ -587,24 +701,26 @@ struct ChatListView: View {
 
 // MARK: - Row
 
+/// A profile picture shown full screen from the chat list.
+struct AvatarPhoto: Identifiable {
+    let id: String      // conversationID, also the zoom transition's source
+    let url: URL
+    let title: String
+}
+
 struct ChatListRow: View {
 
     let conversation: ConversationSummary
     let presence: PresenceStatus?
-    
+    /// Set when the avatar should open the profile picture rather than the chat.
+    var onTapAvatar: (() -> Void)? = nil
+    var avatarZoom: Namespace.ID? = nil
 
     private var hasUnread: Bool { conversation.unread > 0 }
 
     var body: some View {
         HStack(spacing: 14) {
-            ZStack(alignment: .bottomTrailing) {
-                AvatarView(name: conversation.title,
-                           imageURL: conversation.avatarURL,
-                           size: 52)
-                if let presence {
-                    PresenceDot(status: presence)
-                }
-            }
+            avatar
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -654,6 +770,38 @@ struct ChatListRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(accessibilityLabel))
         .accessibilityAddTraits(.isButton)
+        .accessibilityActions {
+            if let onTapAvatar {
+                Button("View Profile Picture", action: onTapAvatar)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        let face = AvatarView(name: conversation.title,
+                              imageURL: conversation.avatarURL,
+                              size: 52)
+        // The photo itself is the zoom's source, round, without the presence
+        // dot, so the full-screen photo flies back into the circle.
+        let picture = ZStack(alignment: .bottomTrailing) {
+            if let avatarZoom, onTapAvatar != nil {
+                face.avatarZoomSource(id: conversation.id, in: avatarZoom, size: 52)
+            } else {
+                face
+            }
+            if let presence {
+                PresenceDot(status: presence)
+            }
+        }
+        if let onTapAvatar {
+            // Borderless, so only the avatar takes this tap and the rest of
+            // the row still opens the chat.
+            Button(action: onTapAvatar) { picture }
+            .buttonStyle(.borderless)
+        } else {
+            picture
+        }
     }
 
     private var accessibilityLabel: String {
@@ -674,9 +822,9 @@ struct ChatListRow: View {
 
 // MARK: - New conversation sheet
 
-/// Laid out like the profile and Add Contact screens: the big two-line
-/// title, a black New group tile beside an Add contact tile, the people you
-/// talked to last, then everyone in one card.
+/// Laid out like the profile and a contact's card: the big two-line title,
+/// a prominent glass New group tile beside an Add contact tile, the people
+/// you talked to last, then everyone in one glass card, rising in turn.
 struct NewConversationSheet: View {
 
     let onPick: (String) -> Void
@@ -692,6 +840,8 @@ struct NewConversationSheet: View {
     /// on every redraw or keystroke.
     @State private var available: [Contact] = []
     @State private var recent: [Contact] = []
+    @State private var revealed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Below this many contacts the Recent row would only repeat the list.
     private static let recentThreshold = 4
@@ -707,18 +857,23 @@ struct NewConversationSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    hero
-                    tiles
+                    hero.rise(0, revealed)
+                    tiles.rise(1, revealed)
                     if query.isEmpty && !recent.isEmpty {
-                        sectionLabel(String(localized: "Recent"))
-                        recentRow(recent)
+                        Group {
+                            sectionLabel(String(localized: "Recent"))
+                            recentRow(recent)
+                        }
+                        .rise(2, revealed)
                     }
                     if !available.isEmpty {
                         sectionLabel(query.isEmpty
                                      ? String(localized: "All contacts · \(available.count)")
                                      : String(localized: "Results · \(shown.count)"))
+                            .rise(3, revealed)
                     }
                     contactCard(shown, hasContacts: !available.isEmpty)
+                        .rise(3, revealed)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
@@ -727,6 +882,11 @@ struct NewConversationSheet: View {
             .scrollDismissesKeyboard(.interactively)
             .appBackground()
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                if reduceMotion { revealed = true; return }
+                try? await Task.sleep(for: .milliseconds(100))
+                withAnimation { revealed = true }
+            }
             .onReceive(store.$contacts) { contacts in
                 available = contacts
                     .filter { $0.isSaved && !$0.isBlocked }
@@ -754,7 +914,8 @@ struct NewConversationSheet: View {
 
     private var hero: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("New")
+            // Its own key: Portuguese needs "Nova conversa" but "Novo grupo".
+            Text(String(localized: "New (chat)", defaultValue: "New"))
                 .foregroundStyle(Palette.ink)
             Text("chat")
                 .foregroundStyle(Palette.muted)
@@ -773,40 +934,32 @@ struct NewConversationSheet: View {
     private var tiles: some View {
         HStack(spacing: 12) {
             Button { showNewGroup = true } label: {
-                tile(String(localized: "New group"), symbol: "person.3.fill", inked: true)
+                tile(String(localized: "New group"), symbol: "person.3.fill", prominent: true)
             }
             .buttonStyle(.plain)
 
             Button { showAddContact = true } label: {
-                tile(String(localized: "Add contact"), symbol: "person.crop.circle.badge.plus", inked: false)
+                tile(String(localized: "Add contact"), symbol: "person.crop.circle.badge.plus", prominent: false)
             }
             .buttonStyle(.plain)
         }
         .fixedSize(horizontal: false, vertical: true)
+        // Rendered together, like the profile's tiles.
+        .glassGroup(spacing: 4)
     }
 
-    @ViewBuilder
-    private func tile(_ title: String, symbol: String, inked: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        let content = VStack(alignment: .leading) {
+    /// The profile's big glass tile; `prominent` tints the screen's main one.
+    private func tile(_ title: String, symbol: String, prominent: Bool) -> some View {
+        VStack(alignment: .leading) {
             Image(systemName: symbol).font(.title2)
             Spacer(minLength: 12)
             Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
         }
+        .foregroundStyle(Palette.ink)
         .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
-
-        if inked {
-            content
-                .foregroundStyle(Palette.onInk)
-                .background(Palette.inkFill, in: shape)
-                .contentShape(shape)
-        } else {
-            content
-                .foregroundStyle(Palette.ink)
-                .hopCard(24)
-                .contentShape(shape)
-        }
+        .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
+        .glassPill(cornerRadius: 24, interactive: true, tint: prominent ? .glassProminent : nil)
+        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
     // MARK: Recent
@@ -860,7 +1013,7 @@ struct NewConversationSheet: View {
                 .foregroundStyle(Palette.muted)
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .hopCard(20)
+                .glassPill(cornerRadius: 20)
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, contact in
@@ -873,7 +1026,7 @@ struct NewConversationSheet: View {
                     contactRow(contact)
                 }
             }
-            .hopCard(20)
+            .glassPill(cornerRadius: 20)
         }
     }
 

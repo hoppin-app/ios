@@ -32,14 +32,24 @@ struct SettingsDeveloperView: View {
                     NavigationLink {
                         SettingsMeshDevView()
                     } label: {
-                        Label("Mesh (dev)", systemImage: "dot.radiowaves.left.and.right")
+                        Label("Mesh (dev)", systemImage: RouteSymbol.mesh)
                     }
                 } header: {
                     Text("Bluetooth mesh")
                 } footer: {
                     Text("Phase 2 bring-up: start the radio on two phones and check the counters.")
                 }
-
+                if #available(iOS 26, *){
+                    Section{
+                        NavigationLink{
+                            SettingsAwareDevView()
+                        } label: {
+                            Label("Wi-Fi Aware (dev)", systemImage: RouteSymbol.nearby)
+                        }
+                    }header: {
+                        Text("Wi-fi Aware (NAN)")
+                    }
+                }
                 Section {
                     TextField("Host or IP", text: $serverHost)
                         .textInputAutocapitalization(.never)

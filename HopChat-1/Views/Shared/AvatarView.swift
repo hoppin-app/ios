@@ -240,3 +240,22 @@ nonisolated final class LocalImageCache: @unchecked Sendable {
         }
     }
 }
+
+extension View {
+    /// The source of a round avatar's zoom into its full-screen photo.
+    ///
+    /// The zoom transition only sees the view's rectangular frame: without the
+    /// shape it flies back as a square with its own background and shadow, and
+    /// only then turns into the circle. Telling it the circle (and the hero's
+    /// shadow, when there is one) makes it land exactly as the avatar looks.
+    /// It only takes rounded rectangles, so the circle is one with a corner
+    /// radius of half the avatar's `size`.
+    func avatarZoomSource(id: some Hashable, in namespace: Namespace.ID,
+                          size: CGFloat, shadow: Bool = false) -> some View {
+        matchedTransitionSource(id: id, in: namespace) { source in
+            source
+                .clipShape(RoundedRectangle(cornerRadius: size / 2, style: .circular))
+                .shadow(color: shadow ? Palette.shadow : .clear, radius: shadow ? 12 : 0, y: shadow ? 6 : 0)
+        }
+    }
+}

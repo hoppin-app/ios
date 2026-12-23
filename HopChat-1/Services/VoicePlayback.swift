@@ -26,6 +26,9 @@ final class VoicePlayback {
     private(set) var currentID: MessageID?
     private(set) var isPlaying = false
     private(set) var elapsedSeconds = 0
+    /// Changes many times a second while playing. Read it only in small
+    /// views like PlaybackBars, so a whole bubble doesn't redraw each time.
+    private(set) var currentTime: TimeInterval = 0
 
     @ObservationIgnored private var player: (any VoiceAudioPlayer)?
     @ObservationIgnored private var progressTask: Task<Void, Never>?
@@ -44,6 +47,7 @@ final class VoicePlayback {
             player?.pause()
             if let time = player?.currentTime, let elapsed = VoiceDuration.seconds(time) {
                 elapsedSeconds = elapsed
+                currentTime = time
             }
             isPlaying = false
             progressTask?.cancel()
@@ -68,10 +72,12 @@ final class VoicePlayback {
         progressTask?.cancel()
         progressTask = Task { [weak self] in
             while !Task.isCancelled && newPlayer.isPlaying {
-                if let elapsed = VoiceDuration.seconds(newPlayer.currentTime) {
+                let time = newPlayer.currentTime
+                self?.currentTime = time
+                if let elapsed = VoiceDuration.seconds(time), elapsed != self?.elapsedSeconds {
                     self?.elapsedSeconds = elapsed
                 }
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await Task.sleep(for: .milliseconds(100))
             }
             guard !Task.isCancelled else { return }
             self?.stop()
@@ -92,6 +98,7 @@ final class VoicePlayback {
         currentID = nil
         isPlaying = false
         elapsedSeconds = 0
+        currentTime = 0
     }
 
     enum PlaybackError: Error {

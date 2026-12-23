@@ -23,37 +23,74 @@ nonisolated struct ImportedContact: Identifiable, Hashable {
 
 // MARK: - Picker
 
-/// Thin wrapper around `CNContactPickerViewController`.
-/// `onPick` receives `nil` when the user cancels.
-struct ContactPickerView: UIViewControllerRepresentable {
+extension View {
+    /// Shows the system contact picker while `isPresented` is true.
+    /// `onPick` receives `nil` when the user cancels.
+    ///
+    /// The picker is presented by UIKit, not placed inside a SwiftUI sheet:
+    /// embedded in a sheet it ignores its delegate's selection and opens the
+    /// contact's card instead, so nothing can be imported.
+    func contactPicker(isPresented: Binding<Bool>,
+                       onPick: @escaping (ImportedContact?) -> Void) -> some View {
+        background(ContactPickerPresenter(isPresented: isPresented, onPick: onPick)
+                    .allowsHitTesting(false))
+    }
+}
 
+/// An invisible view controller that presents `CNContactPickerViewController`.
+private struct ContactPickerPresenter: UIViewControllerRepresentable {
+
+    @Binding var isPresented: Bool
     let onPick: (ImportedContact?) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIViewController(context: Context) -> CNContactPickerViewController {
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+
+    func updateUIViewController(_ host: UIViewController, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        guard isPresented, !coordinator.isShowing, host.presentedViewController == nil else { return }
+
         let picker = CNContactPickerViewController()
-        picker.delegate = context.coordinator
+        picker.delegate = coordinator
         // Only people we could actually message.
         picker.predicateForEnablingContact = NSPredicate(format: "phoneNumbers.@count > 0")
-        return picker
+        coordinator.isShowing = true
+        // Wait a turn so the host is in the window before presenting from it.
+        DispatchQueue.main.async {
+            guard host.view.window != nil else {
+                coordinator.isShowing = false
+                coordinator.parent?.isPresented = false
+                return
+            }
+            host.present(picker, animated: true)
+        }
     }
 
-    func updateUIViewController(_ controller: CNContactPickerViewController, context: Context) {}
-
     final class Coordinator: NSObject, CNContactPickerDelegate {
-        private let onPick: (ImportedContact?) -> Void
-        private var finished = false
+        var parent: ContactPickerPresenter?
+        var isShowing = false
 
-        init(onPick: @escaping (ImportedContact?) -> Void) {
-            self.onPick = onPick
+        /// Closes the picker, and reports back only once it is gone, so the
+        /// caller can present its next sheet straight away.
+        private func finish(_ picker: CNContactPickerViewController, with contact: ImportedContact?) {
+            guard isShowing else { return }
+            isShowing = false
+            let report = { [weak self] in
+                self?.parent?.isPresented = false
+                self?.parent?.onPick(contact)
+            }
+            if let presenter = picker.presentingViewController {
+                presenter.dismiss(animated: true, completion: report)
+            } else {
+                report()
+            }
         }
 
         nonisolated func contactPicker(_ picker: CNContactPickerViewController,
                                        didSelect contact: CNContact) {
             MainActor.assumeIsolated {
-                guard !finished else { return }
-                finished = true
                 var seen = Set<String>()
                 var numbers: [String] = []
                 for value in contact.phoneNumbers {
@@ -66,16 +103,12 @@ struct ContactPickerView: UIViewControllerRepresentable {
                 }
                 let name = CNContactFormatter.string(from: contact, style: .fullName) ?? ""
                 Log.ui.debug("contact picker returned \(numbers.count, privacy: .public) number(s)")
-                onPick(ImportedContact(name: name, numbers: numbers))
+                finish(picker, with: ImportedContact(name: name, numbers: numbers))
             }
         }
 
         nonisolated func contactPickerDidCancel(_ picker: CNContactPickerViewController) {
-            MainActor.assumeIsolated {
-                guard !finished else { return }
-                finished = true
-                onPick(nil)
-            }
+            MainActor.assumeIsolated { finish(picker, with: nil) }
         }
     }
 }
@@ -89,45 +122,52 @@ struct ContactNumberChooser: View {
     /// `nil` when the user backs out.
     let onChoose: (String?) -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    /// Their name on two lines, as on their card; without one, the question.
+    private var title: String {
+        contact.name.isEmpty ? String(localized: "Choose a number") : contact.name
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
+            CardPage(title, subtitle: Text("Pick the number this person uses on hoppin.")) { revealed in
+                VStack(spacing: 10) {
                     ForEach(contact.numbers, id: \.self) { number in
-                        Button {
-                            onChoose(number)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(number)
-                                    .foregroundStyle(.primary)
-                                if let normalized = PhoneNumber.normalize(number), normalized != number {
-                                    Text(normalized)
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .frame(minHeight: 44)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                        tile(number)
                     }
-                } header: {
-                    Text(contact.name.isEmpty ? "Choose a number" : contact.name)
-                } footer: {
-                    Text("Pick the number this person uses on hoppin.")
                 }
+                .rise(1, revealed)
+            } accessory: {
+                HeroAvatar(name: contact.name)
             }
-            .appBackground()
-            .navigationTitle("Choose Number")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { onChoose(nil) }
                 }
             }
         }
+    }
+
+    private func tile(_ number: String) -> some View {
+        Button {
+            onChoose(number)
+        } label: {
+            HStack(spacing: 8) {
+                CardRowLabel(Text(verbatim: number), subtitle: normalized(number), symbol: "phone")
+                Spacer(minLength: 8)
+                CardChevron()
+            }
+            .cardRow()
+            .padding(.vertical, 4)
+            .cardSurface(cornerRadius: 22, interactive: true)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The full number, when the address book has it written another way.
+    private func normalized(_ number: String) -> Text? {
+        guard let full = PhoneNumber.normalize(number), full != number else { return nil }
+        return Text(verbatim: full)
     }
 }

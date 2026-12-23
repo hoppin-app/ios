@@ -107,89 +107,96 @@ struct BackgroundThemeView: View {
 
     private var theme: BackgroundTheme { .current(from: themeRaw) }
 
-    private let columns = [GridItem(.adaptive(minimum: 96), spacing: 14)]
-    private let drawingColumns = [GridItem(.adaptive(minimum: 76), spacing: 12)]
+    private let columns = [GridItem(.adaptive(minimum: 72), spacing: 12)]
+    private let drawingColumns = [GridItem(.adaptive(minimum: 96), spacing: 12)]
 
     var body: some View {
-        Form {
-            Group {
-                Section {
-                    LazyVGrid(columns: columns, spacing: 14) {
-                        ForEach(BackgroundTheme.allCases) { option in
-                            ThemeSwatch(title: option.title,
-                                        colors: option.colors(customHex: customHex),
-                                        isSelected: option == theme) {
-                                withAnimation(.snappy) { themeRaw = option.rawValue }
-                            }
+        CardPage(String(localized: "Background")) { revealed in
+            CardSection(title: "Theme") {
+                LazyVGrid(columns: columns, spacing: 14) {
+                    ForEach(BackgroundTheme.allCases) { option in
+                        ThemeSwatch(title: option.title,
+                                    colors: option.colors(customHex: customHex),
+                                    isSelected: option == theme) {
+                            withAnimation(.snappy) { themeRaw = option.rawValue }
                         }
                     }
-                    .padding(.vertical, 6)
-                } header: {
-                    Text("Theme")
                 }
-
-                if theme == .custom {
-                    Section {
-                        ForEach(0..<BackgroundTheme.colorCount, id: \.self) { index in
-                            ColorPicker(selection: customBinding(index), supportsOpacity: false) {
-                                Text("Colour \(index + 1)")
-                            }
-                        }
-                        Button("Reset to Aurora") {
-                            customHex = ""
-                        }
-                    } header: {
-                        Text("Your colours")
-                    } footer: {
-                        Text("Pick five colours. They blend into each other behind the blur.")
-                    }
-                }
-
-                drawingsSection
+                .padding(14)
             }
-            .backdropListRows()
+            .rise(1, revealed)
+
+            if theme == .custom {
+                customColours
+                    .transition(.opacity)
+            }
+
+            drawingsSection.rise(2, revealed)
         }
-        .appBackground()
-        .navigationTitle(Text("Background"))
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $isDrawing){
-            DrawingCanvasSheet{ newDrawing in
+        .sheet(isPresented: $isDrawing) {
+            DrawingCanvasSheet { newDrawing in
                 _ = drawings.add(newDrawing)
             }
         }
         .sheet(item: $editingItem) { item in
-            DrawingCanvasSheet(initialDrawing: item.drawing) { editedDrawing in drawings.save(item.id, editedDrawing)}
+            DrawingCanvasSheet(initialDrawing: item.drawing) { editedDrawing in
+                drawings.save(item.id, editedDrawing)
+            }
         }
     }
-    
-    private var drawingsSection: some View {
-        Section {
-            if !drawings.items.isEmpty {
-                LazyVGrid(columns: drawingColumns, spacing: 12) {
-                    ForEach(drawings.items) { item in
-                        DrawingThumbnail(image: drawings.image(for: item, dark: colorScheme == .dark), onDelete: {
-                            withAnimation(.snappy) { drawings.remove(id: item.id) }
-                        },
-                        onEdit: {editingItem = item})
-                            
-                        
-                    }
-                }
-                .padding(.vertical, 6)
-            }
 
-            Button {
-                isDrawing = true
-            } label: {
-                Label("Draw something", systemImage: "scribble")
+    private var customColours: some View {
+        CardSection(title: "Your colours",
+                    footnote: Text("Pick five colours. They blend into each other behind the blur.")) {
+            ForEach(0..<BackgroundTheme.colorCount, id: \.self) { index in
+                ColorPicker(selection: customBinding(index), supportsOpacity: false) {
+                    CardRowLabel("Colour \(index + 1)")
+                }
+                .cardRow()
+                CardDivider(inset: 16)
             }
-            .disabled(!drawings.canAdd)
-        } header: {
-            Text("Drawings")
-        } footer: {
-            Text("What you draw floats behind your chats, small. Drawings stay on this phone. Up to \(BackgroundDrawings.limit).")
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, alignment: .center)
+            Button { customHex = "" } label: {
+                CardRowLabel("Reset to Aurora").cardRow()
+            }
+            .buttonStyle(CardRowButtonStyle())
+        }
+    }
+
+    // MARK: - Drawings
+
+    private var drawingsSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            CardLabel("Drawings", top: 10)
+            LazyVGrid(columns: drawingColumns, spacing: 12) {
+                Button { isDrawing = true } label: {
+                    let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    Image(systemName: "plus")
+                        .font(.title2)
+                        .foregroundStyle(Palette.ink)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .aspectRatio(1, contentMode: .fit)
+                        .background(Palette.ink.opacity(0.05), in: shape)
+                        .overlay(shape.strokeBorder(Palette.muted.opacity(0.6),
+                                                    style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
+                        .contentShape(shape)
+                }
+                .buttonStyle(.plain)
+                .disabled(!drawings.canAdd)
+                .opacity(drawings.canAdd ? 1 : 0.35)
+                .accessibilityLabel(Text("Draw something"))
+
+                ForEach(drawings.items) { item in
+                    DrawingThumbnail(image: drawings.image(for: item, dark: colorScheme == .dark),
+                                     onDelete: {
+                                         withAnimation(.snappy) { drawings.remove(id: item.id) }
+                                     },
+                                     onEdit: { editingItem = item })
+                }
+            }
+            if !drawings.items.isEmpty {
+                CardFootnote(Text("Tap a drawing to edit it, or hold it to delete it."))
+            }
+            CardFootnote(Text("What you draw floats behind your chats, small. Drawings stay on this phone. Up to \(BackgroundDrawings.limit)."))
         }
     }
 
@@ -205,38 +212,33 @@ struct BackgroundThemeView: View {
     }
 }
 
-/// A drawing in the list, with a button to delete it.
+/// A drawing in its tile: a tap edits it, holding it offers to delete it.
 private struct DrawingThumbnail: View {
     let image: UIImage
     let onDelete: () -> Void
     let onEdit: () -> Void
 
     var body: some View {
-        Image(uiImage: image)
-            .resizable()
-            .scaledToFit()
-            .padding(10)
-            .frame(width: 76, height: 76)
-            .background(Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(alignment: .center){
-                Button(action: onEdit){
-                    Color.clear
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .accessibilityLabel(Text("Edit drawing"))
-            }
-            .overlay(alignment: .topTrailing) {
-                Button(action: onDelete) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(Palette.onInk, Palette.ink)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+        Button(action: onEdit) {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(14)
                 }
-                .buttonStyle(.plain)
-                .offset(x: 14, y: -14)
-                .accessibilityLabel(Text("Delete drawing"))
-            }
+                .cardSurface(cornerRadius: 20)
+                .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .contextMenu {
+            Button(action: onEdit) { Label("Edit drawing", systemImage: "pencil") }
+            Button(role: .destructive, action: onDelete) { Label("Delete drawing", systemImage: "trash") }
+        }
+        .accessibilityLabel(Text("Edit drawing"))
+        .accessibilityAction(named: Text("Delete drawing"), onDelete)
     }
 }
 
@@ -267,7 +269,7 @@ private struct ThemeSwatch: View {
                             .shadow(radius: 3)
                     }
                 }
-                .frame(height: 72)
+                .frame(height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)

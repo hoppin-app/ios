@@ -28,36 +28,26 @@ struct KeyChangeBanner: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label {
-                Text("Security code changed")
-                    .font(.subheadline.weight(.semibold))
-            } icon: {
-                Image(systemName: "exclamationmark.shield.fill")
-                    .foregroundStyle(Palette.warn)
-            }
+        GlassCard(cornerRadius: 24, wash: Palette.warnSoft) {
+            VStack(alignment: .leading, spacing: 12) {
+                CardRowLabel("Security code changed",
+                             subtitle: Text("\(phone) may have reinstalled hoppin or switched device. Messages are blocked until you check."),
+                             symbol: "exclamationmark.shield.fill",
+                             symbolTint: Palette.warn)
 
-            Text("\(phone) may have reinstalled hoppin or switched device. Messages are blocked until you check.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    verifyButton
-                    acceptButton
-                }
-                VStack(spacing: 10) {
-                    verifyButton
-                    acceptButton
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        verifyButton
+                        acceptButton
+                    }
+                    VStack(spacing: 10) {
+                        verifyButton
+                        acceptButton
+                    }
                 }
             }
+            .padding(12)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.warnSoft)
-        .overlay(alignment: .top) { Divider() }
-        .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Security code changed for \(phone). Sending is blocked until you verify or accept."))
     }
@@ -76,10 +66,13 @@ struct KeyChangeBanner: View {
         Button(action: onAccept) {
             Text("Accept anyway")
                 .font(.subheadline)
+                .foregroundStyle(Palette.ink)
                 .frame(maxWidth: .infinity, minHeight: 44)
+                // Not glass: it would turn muddy on the card's own glass.
+                .background(Palette.ink.opacity(0.07), in: Capsule())
+                .contentShape(Capsule())
         }
-        .buttonStyle(.bordered)
-        .tint(Palette.ink)
+        .buttonStyle(.plain)
         .accessibilityHint(Text("Trust the new security code without verifying"))
     }
 }

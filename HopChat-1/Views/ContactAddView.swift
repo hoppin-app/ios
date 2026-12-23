@@ -9,18 +9,11 @@
 import SwiftUI
 import os
 
-nonisolated struct ContactPrefill: Identifiable, Hashable {
-    let id = UUID()
-    let phone: String
-    let name: String
-}
-
 /// Laid out like a contact's own card (`ContactDetailSheet`): the big
-/// two-line name with a live avatar on the right, the number in a card,
-/// quick ways to fill it in, and the black Add button within thumb reach.
+/// two-line name with a live glass avatar on the right, the number in a
+/// glass card, quick ways to fill it in, and the prominent glass Add button
+/// within thumb reach. The blocks rise in turn, like the profile's.
 struct ContactAddView: View {
-
-    var prefill: ContactPrefill? = nil
 
     private let kad = KademliaService.shared
     @Environment(\.dismiss) private var dismiss
@@ -33,6 +26,8 @@ struct ContactAddView: View {
     @State private var addedName: String?
     @State private var showPicker = false
     @State private var pickedContact: ImportedContact?
+    @State private var revealed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focus: Field?
 
     private enum Field { case phone, name }
@@ -55,13 +50,16 @@ struct ContactAddView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     hero
-                    phoneCard
-                    nameCard
-                    if notOnhoppin {
-                        inviteCard
-                    } else {
-                        quickFill
+                    phoneCard.rise(1, revealed)
+                    nameCard.rise(2, revealed)
+                    Group {
+                        if notOnhoppin {
+                            inviteCard
+                        } else {
+                            quickFill
+                        }
                     }
+                    .rise(3, revealed)
                     if let errorMessage {
                         Text(errorMessage)
                             .font(.footnote)
@@ -73,13 +71,22 @@ struct ContactAddView: View {
                         .foregroundStyle(Palette.muted)
                         .padding(.horizontal, 4)
                         .padding(.top, 4)
+                        .rise(4, revealed)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
                 .compositingGroup()
             }
             .scrollIndicators(.hidden)
+            // The form is shorter than the screen: let it bounce anyway, so a
+            // pull down always drags the keyboard away (the number pad has no
+            // return key).
+            .scrollBounceBehavior(.always)
             .scrollDismissesKeyboard(.interactively)
+            // At the top of a sheet a pull down closes the sheet first. While
+            // typing, it should put the keyboard away instead; once it's gone,
+            // the same pull closes the sheet as usual.
+            .interactiveDismissDisabled(focus != nil)
 
                 // Below the content, not floating over it, and pinned to the
                 // bottom of the page: the keyboard covers it rather than
@@ -93,22 +100,12 @@ struct ContactAddView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
-                // The number pad has no return key, and the Add button sits
-                // under the keyboard, so give a way to put it away.
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { focus = nil }
-                        .fontWeight(.semibold)
-                }
-            }
-            .onAppear {
-                if let prefill, rawPhone.isEmpty {
-                    rawPhone = prefill.phone
-                    name = prefill.name
-                }
             }
             .task {
-                guard prefill == nil else {return }
+                if reduceMotion { revealed = true } else {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    withAnimation { revealed = true }
+                }
                 try? await Task.sleep(for: .milliseconds(250))
                 focus = .phone
             }
@@ -118,17 +115,13 @@ struct ContactAddView: View {
                 notOnhoppin = false
                 errorMessage = nil
             }
-            .sheet(isPresented: $showPicker) {
-                ContactPickerView { picked in
-                    showPicker = false
-                    guard let picked else { return }
-                    if picked.numbers.count == 1 {
-                        fill(phone: picked.numbers[0], name: picked.name)
-                    } else if picked.numbers.count > 1 {
-                        pickedContact = picked
-                    }
+            .contactPicker(isPresented: $showPicker) { picked in
+                guard let picked else { return }
+                if picked.numbers.count == 1 {
+                    fill(phone: picked.numbers[0], name: picked.name)
+                } else if picked.numbers.count > 1 {
+                    pickedContact = picked
                 }
-                .ignoresSafeArea()
             }
             .sheet(item: $pickedContact) { picked in
                 ContactNumberChooser(contact: picked) { number in
@@ -170,22 +163,24 @@ struct ContactAddView: View {
                 }
             }
             .accessibilityHidden(true)
+            .rise(0, revealed)
             Spacer(minLength: 0)
-            // Fills in with their initials as you type the name.
-            Circle().fill(Palette.canvas)
-                .overlay(Circle().fill(Palette.ink.opacity(0.08)))
+            // The profile's quiet glass avatar; fills in with their
+            // initials as you type the name.
+            Color.clear
+                .glassCircle(interactive: false)
                 .overlay {
                     if trimmedName.isEmpty {
                         Image(systemName: "person.fill")
-                            .font(.system(size: 30))
+                            .font(.system(size: 32))
                             .foregroundStyle(Palette.muted)
                     } else {
                         Text(AvatarView.initials(for: trimmedName))
-                            .font(.system(size: 26, weight: .semibold, design: .rounded))
+                            .font(.system(size: 30, weight: .semibold, design: .rounded))
                             .foregroundStyle(Palette.muted)
                     }
                 }
-                .frame(width: 72, height: 72)
+                .frame(width: 84, height: 84)
                 .shadow(color: Palette.shadow, radius: 12, y: 6)
                 .accessibilityHidden(true)
         }
@@ -212,7 +207,7 @@ struct ContactAddView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .hopCard(20)
+            .glassPill(cornerRadius: 20)
             .contentShape(Rectangle())
             .onTapGesture { focus = .phone }
 
@@ -251,7 +246,7 @@ struct ContactAddView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .hopCard(20)
+        .glassPill(cornerRadius: 20)
         .contentShape(Rectangle())
         .onTapGesture { focus = .name }
     }
@@ -260,7 +255,12 @@ struct ContactAddView: View {
 
     private var quickFill: some View {
         HStack(spacing: 12) {
-            Button { showPicker = true } label: {
+            Button {
+                // Put the keyboard away first: iOS brings back whatever had it
+                // when the picker closes.
+                focus = nil
+                showPicker = true
+            } label: {
                 smallTile(String(localized: "From Contacts"), symbol: "person.crop.circle.badge.plus")
             }
             .buttonStyle(.plain)
@@ -277,7 +277,7 @@ struct ContactAddView: View {
         .foregroundStyle(Palette.ink)
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, minHeight: 49)
-        .hopCard(18)
+        .glassPill(cornerRadius: 18, interactive: true)
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
@@ -293,15 +293,16 @@ struct ContactAddView: View {
             ShareLink(item: AppConfig.inviteURL) {
                 Label("Invite them", systemImage: "square.and.arrow.up")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Palette.onInk)
+                    .foregroundStyle(Palette.ink)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Palette.inkFill, in: Capsule())
+                    .glassCapsule(tint: .glassProminent)
+                    .contentShape(Capsule())
             }
             .padding(.top, 4)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .hopCard(24)
+        .glassPill(cornerRadius: 24)
         .padding(.top, 4)
     }
 
@@ -313,15 +314,16 @@ struct ContactAddView: View {
         } label: {
             Group {
                 if isAdding {
-                    ProgressView().tint(Palette.onInk)
+                    ProgressView().tint(Palette.ink)
                 } else {
                     Text(notOnhoppin ? "Try Again" : "Add Contact")
                 }
             }
             .font(.headline)
-            .foregroundStyle(Palette.onInk)
+            .foregroundStyle(Palette.ink)
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background(Palette.inkFill, in: Capsule())
+            // The screen's one prominent action, like Message on a contact.
+            .glassCapsule(tint: .glassProminent)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -337,6 +339,8 @@ struct ContactAddView: View {
     private func fill(phone: String, name picked: String) {
         rawPhone = PhoneNumber.sanitizeInput(phone)
         if trimmedName.isEmpty { name = picked }
+        // Nothing left to type, and the keyboard would cover Add Contact.
+        focus = nil
     }
 
     private func add() async {

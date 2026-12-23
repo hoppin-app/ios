@@ -2,8 +2,9 @@
 //  PeopleView.swift
 //  HopChat-1
 //
-//  Contact list: search, presence, per-contact verification state, add by number
-//  or import from the system address book, blocked contacts in their own section.
+//  Contact list: search, who is online, per-contact verification state, add by
+//  number or import from the system address book. Blocked contacts have their
+//  own page.
 //
 //  Design Contract §7 — contacts never expose IP/port to the user.
 //
@@ -36,39 +37,12 @@ nonisolated enum ContactTrustState: Equatable {
         case .unverified: return "shield"
         }
     }
-
-    var tint: Color {
-        switch self {
-        case .keyChanged: return Palette.warn
-        case .verified:   return Color.accentColor
-        case .unverified: return .secondary
-        }
-    }
 }
 
 @MainActor
 func contactTrustState(for phone: String, trust: TrustStore) -> ContactTrustState {
     if trust.hasPendingKeyChange(phone) { return .keyChanged }
     return trust.isVerified(phone) ? .verified : .unverified
-}
-
-/// Small badge that always states its meaning in text as well as colour/shape.
-struct ContactVerificationBadge: View {
-    let state: ContactTrustState
-    var showsLabel: Bool = false
-
-    var body: some View {
-        Group {
-            if showsLabel {
-                Label(state.label, systemImage: state.symbol)
-            } else {
-                Image(systemName: state.symbol)
-            }
-        }
-        .font(.footnote)
-        .foregroundStyle(state.tint)
-        .accessibilityLabel(Text(state.label))
-    }
 }
 
 // MARK: - People
@@ -95,75 +69,68 @@ enum PeopleSort: String, CaseIterable, Identifiable {
     }
 }
 
+/// The pages People pushes. Value links put them on the path, so the root
+/// knows when it's covered and can hide the tab bar, like Settings.
+private enum PeoplePage: Hashable {
+    case blocked
+}
+
+/// Who needs a look first, who is online, then everyone in one glass card.
 struct PeopleView: View {
 
     @StateObject private var store = ConversationStore.shared
     @StateObject private var kad   = KademliaService.shared
     @StateObject private var trust = TrustStore.shared
 
+    @State private var path: [PeoplePage] = []
     @State private var searchText = ""
     @State private var selectedContact: Contact?
     @State private var showAddByNumber = false
-    @State private var showImportPicker = false
-    @State private var importedContact: ImportedContact?
-    @State private var prefill: ContactPrefill?
-    @State private var showBlocked = false
     @AppStorage(AppConfig.Keys.peopleSort) private var sortRaw = PeopleSort.name.rawValue
 
     private var sort: PeopleSort { PeopleSort(rawValue: sortRaw) ?? .name }
+    private var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         // One sort and one pass per redraw, instead of a sort for each list.
         let groups = partitioned
-        let pendingKeyChangeContacts = groups.pending
-        let activeContacts = groups.active
-        let blockedContacts = groups.blocked
-        NavigationStack {
-            List {
-                Group {
-                    if !pendingKeyChangeContacts.isEmpty {
-                        Section {
-                            ForEach(pendingKeyChangeContacts) { contact in
-                                contactRow(contact)
-                            }
-                        } header: {
-                            Text("Needs your attention")
-                        } footer: {
-                            Text("The security code for these contacts changed. Review it before sending anything else.")
-                        }
+        // A search covers blocked people too; otherwise they have their page.
+        let listed = isSearching ? groups.active + groups.blocked : groups.active
+        let online = isSearching ? [] : groups.active.filter { presence(of: $0) == .online }
+        NavigationStack(path: $path) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !groups.pending.isEmpty {
+                        attentionCard(groups.pending)
                     }
-
-                    Section {
-                        if activeContacts.isEmpty {
-                            emptyRow
-                        } else {
-                            ForEach(activeContacts) { contact in
-                                contactRow(contact)
-                            }
-                        }
-                    } header: {
-                        if !activeContacts.isEmpty { Text("Contacts") }
+                    if !online.isEmpty {
+                        CardLabel("Online now")
+                        onlineRow(online)
                     }
-
-                    if !blockedContacts.isEmpty {
-                        Section {
-                            DisclosureGroup(isExpanded: $showBlocked) {
-                                ForEach(blockedContacts) { contact in
-                                    contactRow(contact)
-                                }
-                            } label: {
-                                Text("Blocked (\(blockedContacts.count))")
-                            }
-                        } footer: {
-                            Text("Blocked people can't reach you. Their messages are dropped.")
-                        }
+                    if !listed.isEmpty {
+                        CardLabel(isSearching ? "Results · \(listed.count)" : "Everyone · \(listed.count)")
+                        contactCard(listed)
+                    } else if groups.pending.isEmpty {
+                        emptyCard
+                    }
+                    if !isSearching, !groups.blocked.isEmpty {
+                        blockedLink(groups.blocked.count)
                     }
                 }
-                .backdropListRows()
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
+                .animation(.snappy, value: online.map(\.id))
             }
-            .listStyle(.insetGrouped)
+            .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .appBackground()
+            .toolbar(path.isEmpty ? .visible : .hidden, for: .tabBar)
             .navigationTitle("People")
+            .navigationDestination(for: PeoplePage.self) { page in
+                switch page {
+                case .blocked: SettingsBlockedContactsView()
+                }
+            }
             .searchable(text: $searchText, prompt: Text("Search contacts"))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -190,11 +157,10 @@ struct PeopleView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        prefill = nil
                         showAddByNumber = true
                     } label: {
-                    Image(systemName: "plus")
-                        .frame(minWidth: 44, minHeight: 44)
+                        Image(systemName: "plus")
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                     .accessibilityLabel(Text("Add contact"))
                 }
@@ -203,61 +169,146 @@ struct PeopleView: View {
                 ContactDetailSheet(contact: contact)
             }
             .sheet(isPresented: $showAddByNumber) {
-                ContactAddView(prefill: prefill)
-            }
-            .sheet(isPresented: $showImportPicker) {
-                ContactPickerView { picked in
-                    showImportPicker = false
-                    guard let picked else { return }
-                    if picked.numbers.count == 1 {
-                        prefill = ContactPrefill(phone: picked.numbers[0], name: picked.name)
-                        showAddByNumber = true
-                    } else if picked.numbers.count > 1 {
-                        importedContact = picked
-                    }
-                }
-                .ignoresSafeArea()
-            }
-            .sheet(item: $importedContact) { picked in
-                ContactNumberChooser(contact: picked) { number in
-                    importedContact = nil
-                    guard let number else { return }
-                    prefill = ContactPrefill(phone: number, name: picked.name)
-                    showAddByNumber = true
-                }
+                ContactAddView()
             }
         }
     }
 
-    // MARK: Rows
+    // MARK: Needs a look
+
+    /// Contacts whose security code changed: sending to them is paused.
+    private func attentionCard(_ contacts: [Contact]) -> some View {
+        GlassCard(wash: Palette.warnSoft) {
+            ForEach(Array(contacts.enumerated()), id: \.element.id) { index, contact in
+                if index > 0 { CardDivider() }
+                Button { selectedContact = contact } label: {
+                    HStack(spacing: 8) {
+                        CardRowLabel(Text(verbatim: contact.displayName),
+                                     subtitle: Text("New security code. Check it before you write."),
+                                     symbol: "exclamationmark.shield.fill",
+                                     symbolTint: Palette.warn)
+                        Spacer(minLength: 8)
+                        CardChevron()
+                    }
+                    .cardRow()
+                }
+                .buttonStyle(CardRowButtonStyle())
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(Text("Opens contact details"))
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    // MARK: Online
+
+    private func onlineRow(_ contacts: [Contact]) -> some View {
+        ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(contacts) { contact in
+                    Button { selectedContact = contact } label: {
+                        VStack(spacing: 6) {
+                            AvatarView(name: contact.displayName,
+                                       imageURL: avatarURL(for: contact),
+                                       size: 56)
+                                .overlay(alignment: .bottomTrailing) { PresenceDot(status: .online) }
+                            Text(firstName(contact.displayName))
+                                .font(.caption)
+                                .foregroundStyle(Palette.ink)
+                                .lineLimit(1)
+                        }
+                        .frame(width: 64)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("\(contact.displayName), \(PresenceStatus.online.label)"))
+                    .accessibilityHint(Text("Opens contact details"))
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+        // Out to the screen's edges, so the faces scroll off it rather than
+        // being cut at the margin.
+        .contentMargins(.horizontal, 16, for: .scrollContent)
+        .padding(.horizontal, -16)
+    }
+
+    private func firstName(_ name: String) -> String {
+        name.split(separator: " ").first.map(String.init) ?? name
+    }
+
+    // MARK: Everyone
+
+    private func contactCard(_ contacts: [Contact]) -> some View {
+        GlassCard {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(contacts.enumerated()), id: \.element.id) { index, contact in
+                    if index > 0 { CardDivider(inset: 70) }
+                    contactRow(contact)
+                }
+            }
+        }
+    }
 
     private func contactRow(_ contact: Contact) -> some View {
         Button {
             selectedContact = contact
         } label: {
             ContactRow(contact: contact,
-                       presence: kad.presenceMap[contact.phone] ?? .offline,
+                       presence: presence(of: contact),
                        trustState: contactTrustState(for: contact.phone, trust: trust),
                        avatarURL: avatarURL(for: contact))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardRowButtonStyle())
         .accessibilityHint(Text("Opens contact details"))
     }
 
-    private var emptyRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(searchText.isEmpty ? "No contacts yet" : "No contacts match")
-                .font(.headline)
-            Text(searchText.isEmpty
-                 ? "Add someone by their phone number, or import them from your address book."
-                 : "Try a different name or number.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+    private var emptyCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(isSearching ? "No contacts match" : "No contacts yet")
+                    .font(.headline)
+                    .foregroundStyle(Palette.ink)
+                Text(isSearching
+                     ? "Try a different name or number."
+                     : "Add someone by their phone number, or import them from your address book.")
+                    .font(.subheadline)
+                    .foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
         }
-        .padding(.vertical, 8)
+        .padding(.top, 4)
+    }
+
+    // MARK: Blocked
+
+    private func blockedLink(_ count: Int) -> some View {
+        NavigationLink(value: PeoplePage.blocked) {
+            GlassCard {
+                HStack(spacing: 8) {
+                    CardRowLabel("Blocked contacts", symbol: "hand.raised")
+                    Spacer(minLength: 8)
+                    Text(verbatim: "\(count)")
+                        .font(.subheadline)
+                        .foregroundStyle(Palette.muted)
+                    CardChevron()
+                }
+                .cardRow()
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 12)
+        .accessibilityLabel(Text("Blocked contacts, \(count)"))
     }
 
     // MARK: Data
+
+    private func presence(of contact: Contact) -> PresenceStatus {
+        kad.presenceMap[contact.phone] ?? .offline
+    }
 
     private func avatarURL(for contact: Contact) -> URL? {
         guard let filename = contact.avatarFilename else { return nil }
@@ -309,6 +360,8 @@ struct PeopleView: View {
 
 // MARK: - Contact row
 
+/// Avatar, name and number. The right side stays empty for someone offline:
+/// only news is worth a word.
 struct ContactRow: View {
     let contact: Contact
     let presence: PresenceStatus
@@ -317,38 +370,53 @@ struct ContactRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ZStack(alignment: .bottomTrailing) {
-                AvatarView(name: contact.displayName, imageURL: avatarURL, size: 44)
-                PresenceDot(status: presence)
-            }
-            .accessibilityHidden(true)
+            AvatarView(name: contact.displayName, imageURL: avatarURL, size: 44)
+                .overlay(alignment: .bottomTrailing) {
+                    if isAround { PresenceDot(status: presence) }
+                }
 
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Text(contact.displayName)
                         .font(.body)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Palette.ink)
                         .lineLimit(1)
-                    ContactVerificationBadge(state: trustState)
+                    if trustState == .verified {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.footnote)
+                            .foregroundStyle(Palette.accent)
+                    }
                 }
-                Text(contact.phone)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                if contact.displayName != contact.phone {
+                    Text(contact.phone)
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                }
             }
 
             Spacer(minLength: 8)
 
-            Text(presence.label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if contact.isBlocked {
+                Text("Blocked")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            } else if isAround {
+                Text(presence.label)
+                    .font(.caption)
+                    .foregroundStyle(presence == .online ? Color.green : Palette.muted)
+            }
         }
-        .padding(.vertical, 4)
-        .frame(minHeight: 44)
+        .padding(.leading, 14)
+        .padding(.trailing, 16)
+        .padding(.vertical, 8)
+        .frame(minHeight: 62)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(accessibilityText))
     }
+
+    private var isAround: Bool { presence != .offline && !contact.isBlocked }
 
     private var accessibilityText: String {
         var parts = [contact.displayName, contact.phone, trustState.label, presence.label]

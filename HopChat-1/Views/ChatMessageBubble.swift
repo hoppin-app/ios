@@ -85,49 +85,42 @@ struct MessageStatusIcon: View {
     var body: some View {
         switch status {
         case .pending:
-            Image(systemName: "clock")
+            Image(systemName: "circle.dotted")
                 .foregroundStyle(Color(.tertiaryLabel))
         case .sent:
-            Image(systemName: "checkmark")
+            Image(systemName: "checkmark.circle")
                 .foregroundStyle(Color(.tertiaryLabel))
         case .delivered:
-            DoubleCheck().foregroundStyle(Color(.tertiaryLabel))
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(.tertiaryLabel))
         case .read:
-            // Read is the one tick state in colour: system blue, so it
-            // stands out from grey "delivered" at a glance.
-            DoubleCheck().foregroundStyle(Color(.systemBlue))
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(.systemBlue))
         case .failed:
-            Image(systemName: "exclamationmark.triangle.fill")
+            Image(systemName: "exclamationmark.circle.fill")
                 .foregroundStyle(Palette.warn)
         }
     }
 }
 
-/// SF Symbols has no double checkmark, so two are overlapped by hand.
-private struct DoubleCheck: View {
-    var body: some View {
-        ZStack(alignment: .leading) {
-            Image(systemName: "checkmark")
-            Image(systemName: "checkmark").offset(x: 5)
-        }
-        .padding(.trailing, 5)
-    }
+enum RouteSymbol {
+    static let localNetwork: String = "wifi"
+    static let nearby = "antenna.radiowaves.left.and.right"
+    static let mesh = "point.3.filled.connected.trianglepath.dotted"
 }
-
-/// Marks a message that avoided the server: radio waves for phone-to-phone
-/// over the local network, a dotted path for a message that hopped over
-/// Bluetooth. A relayed message shows nothing — that is the ordinary case.
 struct RouteIcon: View {
     let route: MessageRoute?
 
     var body: some View {
         switch route {
         case .direct:
-            Image(systemName: "dot.radiowaves.left.and.right")
+            Image(systemName: RouteSymbol.localNetwork)
                 .foregroundStyle(Color.accentColor)
                 .accessibilityLabel(Text("Sent directly"))
+        case .nearby:
+            Image(systemName: RouteSymbol.nearby)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityLabel(Text("Sent nearby over Wi-Fi Aware"))
         case .mesh:
-            Image(systemName: "point.3.connected.trianglepath.dotted")
+            Image(systemName: RouteSymbol.mesh)
                 .foregroundStyle(Color.accentColor)
                 .accessibilityLabel(Text("Sent over Bluetooth"))
         case .relay, nil:
@@ -208,6 +201,22 @@ private struct ReplySnippetLabelStyle: LabelStyle {
     }
 }
 
+private struct ReplyingBadge: View {
+    let reply: ReplyState
+    let messageID: String
+
+    var body: some View {
+        if reply.preview?.messageID == messageID {
+            Image(systemName: "arrowshape.turn.up.left.fill")
+                .font(.caption2)
+                .foregroundStyle(Palette.onInk)
+                .padding(6)
+                .background(Palette.ink, in: Circle())
+                .transition(.scale.combined(with: .opacity))
+        }
+    }
+}
+
 // MARK: - Bubble
 
 struct ChatMessageBubble: View {
@@ -253,6 +262,7 @@ struct ChatMessageBubble: View {
     /// Photos sent together with this one: drawn as a swipeable card stack
     /// instead of a bubble. `message` is then the card in front.
     var album: PhotoAlbum? = nil
+    var reply: ReplyState? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Your bubbles' colour, from Settings › Bubble colour.
@@ -264,6 +274,8 @@ struct ChatMessageBubble: View {
     @State private var audioPlayer: AVAudioPlayer?
     @State private var audioError: String?
     @State private var audioDurationSeconds: Int?
+    /// How loud the voice message is from start to end. Empty until it's read.
+    @State private var audioShape: [CGFloat] = []
 
     private var isMine: Bool { message.isFromMe }
     private var bubbleText: Color { BubbleColor.textColor(from: bubbleHex) }
@@ -280,8 +292,9 @@ struct ChatMessageBubble: View {
         VoicePlayback.MessageID(conversationID: message.conversationID, messageID: message.id)
     }
     private var isPlayingAudio: Bool { playback.currentID == playbackID && playback.isPlaying }
-    private var audioElapsedSeconds: Int {
-        playback.currentID == playbackID ? playback.elapsedSeconds : 0
+    /// How far it has played, or its length when it isn't playing or paused.
+    private var audioTimeSeconds: Int? {
+        playback.currentID == playbackID ? playback.elapsedSeconds : audioDurationSeconds
     }
 
     /// A photo of ours that cannot move until there is a network path.
@@ -307,12 +320,13 @@ struct ChatMessageBubble: View {
                     }
                 }
 
-                VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
+                VStack(alignment: isMine ? .trailing : .leading, spacing: 0) {
                     if let senderName, !isMine {
                         Text(senderName)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.accentColor)
                             .padding(.horizontal, 6)
+                            .padding(.bottom, 4)
                     }
 
                     VStack(alignment: .leading, spacing: 0) {
@@ -337,8 +351,14 @@ struct ChatMessageBubble: View {
                     }
                     .modifier(BubbleBackground(isMine: isMine, fill: bubbleFill, isBare: isAlbum,
                                                outlined: !isMine && theirHex == nil))
-
-                    if showsFooter || (isMine && message.status == .failed) {
+                    .overlay(alignment: isMine ? .topLeading : .topTrailing) {
+                        if let reply {
+                            ReplyingBadge(reply: reply, messageID: message.id)
+                                .offset(x: isMine ? -6 : 6, y: -10)
+                        }
+                    }
+                    
+                    if isMine && (showsFooter || message.status == .failed) {
                         footer
                     }
                 }
@@ -357,6 +377,10 @@ struct ChatMessageBubble: View {
         .task(id: audioURL) {
             guard message.kind == .audio, !message.isDeleted else { return }
             prepareAudio()
+            if let audioURL {
+                // Off the main thread, so scrolling stays smooth.
+                audioShape = await Task.detached { (try? VoiceShape.read(from: audioURL)) ?? [] }.value
+            }
         }
         .onDisappear {
             playback.stop(ifCurrent: playbackID)
@@ -403,22 +427,23 @@ struct ChatMessageBubble: View {
                 Button(action: toggleAudio) {
                     HStack(spacing: 10) {
                         Image(systemName: isPlayingAudio ? "pause.fill" : "play.fill")
-                            .font(.body.weight(.semibold))
-                            .frame(width: 36, height: 36)
-                            .background(onBubble.map { $0.opacity(0.18) } ?? Palette.surfaceSunken,
-                                        in: Circle())
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Voice message")
-                                .font(.body)
-                            if let duration = audioDurationSeconds {
-                                Text(verbatim: "\(VoiceDuration.format(audioElapsedSeconds)) / \(VoiceDuration.format(duration))")
-                                    .font(.caption.monospacedDigit())
-                                    .opacity(0.85)
-                            }
+                            .font(.title3)
+                            .frame(width: 20)
+                        // Small dots until the shape has been read.
+                        PlaybackBars(levels: audioShape.isEmpty
+                                        ? Array(repeating: 0, count: VoiceShape.barCount)
+                                        : audioShape,
+                                     id: playbackID,
+                                     duration: audioPlayer?.duration ?? 0,
+                                     color: onBubble ?? Palette.accent)
+                        if let audioTimeSeconds {
+                            Text(verbatim: VoiceDuration.format(audioTimeSeconds))
+                                .font(.footnote.monospacedDigit())
+                                .fixedSize()
                         }
                     }
-                    .frame(minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+                    // Reaches into the bubble's padding, so all of it is tappable.
+                    .contentShape(Rectangle().inset(by: -10))
                 }
                 .buttonStyle(.plain)
                 .disabled(audioURL == nil)
@@ -483,24 +508,9 @@ struct ChatMessageBubble: View {
     @ViewBuilder
     private var footer: some View {
         HStack(spacing: 5) {
-            Text(ChatFormatters.time(message.timestamp))
+            MessageStatusIcon(status: message.status)
                 .font(.caption2)
-                .foregroundStyle(Color(.tertiaryLabel))
-
-            RouteIcon(route: message.route).font(.caption2)
-
-            if isMine {
-                MessageStatusIcon(status: message.status)
-                    .font(.caption2)
-            }
-
-            if isWaitingForNetwork {
-                Text("Waiting for Wi-Fi or mobile data")
-                    .font(.caption2)
-                    .foregroundStyle(Color(.tertiaryLabel))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
+                    
             if isMine, message.status == .failed {
                 Button(action: onRetry) {
                     Text("Retry")
@@ -572,7 +582,12 @@ struct ChatMessageBubble: View {
                          ? String(localized: "Waiting for Wi-Fi or mobile data")
                          : statusDescription(message.status))
         }
+        
+        if message.route == .mesh {
+            parts.append(String(localized: "Sent over Bluetooth"))
+        }
         if message.route == .direct { parts.append(String(localized: "Sent directly")) }
+        if message.route == .nearby { parts.append(String(localized: "Sent nearby over Wi-Fi Aware")) }
         return parts.joined(separator: ", ")
     }
 

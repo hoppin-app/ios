@@ -5,7 +5,7 @@
 //  The moving backgrounds (lava blobs and floating drawings) as Core
 //  Animation layers instead of a SwiftUI canvas redrawn every frame.
 //
-//  Every motion is a sine of the wall clock: value = centre + amplitude ·
+//  Every motion is a sine of `BackgroundClock`: value = centre + amplitude ·
 //  sin(2π·t / period + phase). Each one becomes a repeating keyframe
 //  animation whose start is shifted back by (now mod period), so any number
 //  of copies, on any screen, made at any moment, show the same frame. The
@@ -15,7 +15,7 @@
 
 import UIKit
 
-/// One wall-clock sine wave.
+/// One sine wave of the background's clock.
 struct ClockSine {
     var center: CGFloat
     var amplitude: CGFloat
@@ -29,7 +29,7 @@ struct ClockSine {
     }
 
     /// A forever-repeating animation of `keyPath` that matches `value(at:)`
-    /// for the real clock, on `layer`'s timeline.
+    /// while the clock runs, on `layer`'s timeline.
     func animation(keyPath: String, on layer: CALayer, now: TimeInterval) -> CAKeyframeAnimation {
         let samples = 48
         let animation = CAKeyframeAnimation(keyPath: keyPath)
@@ -54,7 +54,7 @@ struct ClockSine {
 /// window or while the app is in the background, so they are put back then.
 class ClockLayerView: UIView {
 
-    /// True: layers move with the clock. False: a still frame.
+    /// True: layers move with the clock. False: they hold where it stopped.
     var isMoving = true {
         didSet { if oldValue != isMoving { setNeedsRebuild() } }
     }
@@ -87,7 +87,7 @@ class ClockLayerView: UIView {
         builtSize = bounds.size
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        rebuild(size: bounds.size, now: Date().timeIntervalSinceReferenceDate)
+        rebuild(size: bounds.size, now: BackgroundClock.shared.time)
         CATransaction.commit()
     }
 

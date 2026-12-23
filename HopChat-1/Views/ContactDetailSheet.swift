@@ -106,9 +106,19 @@ private struct BloomPanel<Panel: View>: ViewModifier {
                             .onTapGesture { close() }
                             .transition(.opacity)
                             .accessibilityHidden(true)
-                        panel
+                        // Pinned above the dim. While they are being removed
+                        // SwiftUI keeps no order of its own: the dim jumped
+                        // in front and closing flashed the card grey.
+                        AppBackground()
+                            .transition(PanelWindow(dragY: dragY, grows: !reduceMotion))
+                            .zIndex(1)
+                        panel.zIndex(2)
                     }
                 }
+                // Here and not on the panel: a view that is scaled or dragged
+                // stops reaching into the safe area, so the panel's bottom
+                // edge jumped as opening ended and as closing began.
+                .ignoresSafeArea(edges: .bottom)
             }
             .onChange(of: open) { _, isOpen in
                 if isOpen {
@@ -122,22 +132,15 @@ private struct BloomPanel<Panel: View>: ViewModifier {
         panelContent(close, reduceMotion ? nil : namespace)
             .padding(.top, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // The app's own backdrop, lava and drawings. Core Animation plays
-            // both, so a second copy over the chat costs next to nothing.
-            .background {
-                AppBackground()
-                    .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
-            }
             .overlay(alignment: .top) { grabber }
             .overlay(alignment: .topTrailing) { closeButton }
             .padding(.horizontal, 8)
             .padding(.top, 8)
             .padding(.bottom, 8)
-            .ignoresSafeArea(edges: .bottom)
             .offset(y: dragY)
             // Closing is opening in reverse: it shrinks back into the header.
             .transition(reduceMotion ? .opacity
-                        : .scale(scale: 0.92, anchor: .top).combined(with: .opacity))
+                        : .scale(scale: PanelWindow.closedScale, anchor: .top).combined(with: .opacity))
             .accessibilityAddTraits(.isModal)
             .accessibilityAction(.escape) { close() }
     }
@@ -170,7 +173,7 @@ private struct BloomPanel<Panel: View>: ViewModifier {
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(Palette.ink)
                 .frame(width: 34, height: 34)
-                .background(Palette.surfaceSunken, in: Circle())
+                .glassCircle()
                 .frame(width: 44, height: 44)
         }
         .padding(8)
@@ -182,6 +185,35 @@ private struct BloomPanel<Panel: View>: ViewModifier {
             isPresented = false
             dragY = 0
         }
+    }
+}
+
+/// Shows the panel's backdrop through a window the shape of the panel. The
+/// backdrop is the same full-screen lava and drawings as the chat behind. The
+/// drawings find their place from the size of the view they are in, so a
+/// backdrop the size of the panel put them somewhere else: opening and
+/// closing showed every drawing twice, sliding apart.
+///
+/// Only the window grows, in step with the panel. A plain scale transition
+/// would grow the drawings too, and slide them about.
+private struct PanelWindow: Transition {
+    static let closedScale: CGFloat = 0.92
+
+    /// The window follows the panel's drag; what is behind it stays put.
+    let dragY: CGFloat
+    /// False with Reduce Motion: it only fades.
+    let grows: Bool
+
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content
+            .mask {
+                // The panel's own insets, so the two edges are one.
+                RoundedRectangle(cornerRadius: 44, style: .continuous)
+                    .padding(8)
+                    .offset(y: dragY)
+                    .scaleEffect(grows && !phase.isIdentity ? Self.closedScale : 1, anchor: .top)
+            }
+            .opacity(phase.isIdentity ? 1 : 0)
     }
 }
 
@@ -209,12 +241,18 @@ private struct ContactDetailContent: View {
     @State private var confirmDelete = false
     @State private var confirmBlock = false
     @State private var showReport = false
+    @State private var showNearbyPairing = false
     @State private var showAddContact = false
     @State private var addContactName = ""
     @State private var addingContact = false
     @State private var addContactError: String?
     /// Drives the cascade: tiles rise in one after another once this flips.
     @State private var revealed = false
+    /// From a chat, everything below the first tiles joins a frame later and
+    /// then rises. Built in one go, the card held up the first frame of its
+    /// own opening.
+    @State private var restBuilt = false
+    @State private var restRevealed = false
     /// Tapping the photo opens it full screen, zooming out of the avatar.
     @State private var showPhoto = false
     @Namespace private var photoZoom
@@ -228,6 +266,7 @@ private struct ContactDetailContent: View {
     private var isSaved: Bool { store.contact(for: contact.phone)?.isSaved == true }
     private var hasRecord: Bool { store.contact(for: contact.phone) != nil }
     private var isPanel: Bool { if case .panel = style { true } else { false } }
+    private var buildsInStages: Bool { isPanel && !reduceMotion }
     private var encryptionReady: Bool { kad.isEncryptionReady(for: live.phone) }
     private var conversationID: String { ConversationStore.conversationID(peer: live.phone) }
     private var translateLanguage: String? { store.translateLanguage(for: conversationID) }
@@ -248,9 +287,12 @@ private struct ContactDetailContent: View {
             VStack(alignment: .leading, spacing: 12) {
                 hero
                 actions.rise(1, revealed)
-                ContactTrustCard(contact: live).rise(2, revealed)
-                facts.rise(3, revealed)
-                dangerZone.rise(4, revealed)
+                if restBuilt || !buildsInStages {
+                    ContactTrustCard(contact: live).rise(2, restRevealed)
+                    facts.rise(3, restRevealed)
+                    nearby.rise(3, restRevealed)
+                    dangerZone.rise(4, restRevealed)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 40)
@@ -264,11 +306,20 @@ private struct ContactDetailContent: View {
         }
         .onAppear {
             guard !revealed else { return }
-            if isPanel && !reduceMotion {
-                // Next run loop, so the cascade animates from its start state.
-                Task { @MainActor in revealed = true }
+            if buildsInStages {
+                let frame = Duration.milliseconds(16)
+                Task { @MainActor in
+                    // Next run loop, so the cascade animates from its start state.
+                    revealed = true
+                    try? await Task.sleep(for: frame)
+                    restBuilt = true
+                    try? await Task.sleep(for: frame)
+                    restRevealed = true
+                }
             } else {
                 revealed = true
+                restBuilt = true
+                restRevealed = true
             }
         }
         .fullScreenCover(isPresented: $showPhoto) {
@@ -278,6 +329,9 @@ private struct ContactDetailContent: View {
             }
         }
         .sheet(isPresented: $showReport) { ReportView(contact: live) }
+        .sheet(isPresented: $showNearbyPairing) {
+            if #available(iOS 26, *) { NearbyPairingSheet(contact: live) }
+        }
         .alert("Add as Contact", isPresented: $showAddContact) {
             TextField("Name", text: $addContactName)
             Button("Save") { Task { await addAsContact() } }
@@ -367,7 +421,7 @@ private struct ContactDetailContent: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.red)
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Color.red.opacity(0.1), in: Capsule())
+                        .glassCapsule(interactive: false)
                         .padding(.top, 8)
                 }
             }
@@ -397,7 +451,7 @@ private struct ContactDetailContent: View {
                 CachedFileImage(url: avatarURL, maxPixel: 84 * 3)
                     .frame(width: 84, height: 84)
                     .clipShape(Circle())
-                    .matchedTransitionSource(id: "hero-photo", in: photoZoom)
+                    .avatarZoomSource(id: "hero-photo", in: photoZoom, size: 84, shadow: true)
                     .onTapGesture { showPhoto = true }
                     .accessibilityElement()
                     .accessibilityLabel(Text("Profile photo"))
@@ -406,8 +460,8 @@ private struct ContactDetailContent: View {
                     .accessibilityAction { showPhoto = true }
             } else {
                 // AvatarView's quiet look, with initials sized for a hero.
-                Circle().fill(Palette.canvas)
-                    .overlay(Circle().fill(Palette.ink.opacity(0.08)))
+                Color.clear
+                    .glassCircle(interactive: false)
                     .overlay(Text(AvatarView.initials(for: live.displayName))
                         .font(.system(size: 30, weight: .semibold, design: .rounded))
                         .foregroundStyle(Palette.muted))
@@ -451,6 +505,9 @@ private struct ContactDetailContent: View {
             }
             .frame(maxWidth: .infinity)
         }
+        // Rendered together; a small spacing so the tiles don't melt into
+        // each other across the 12 pt gaps.
+        .glassGroup(spacing: 4)
     }
 
     private var messageLabel: some View {
@@ -459,10 +516,11 @@ private struct ContactDetailContent: View {
             Spacer()
             Text("Message").font(.headline)
         }
-        .foregroundStyle(Palette.onInk)
+        .foregroundStyle(Palette.ink)
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
-        .background(Palette.inkFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        // The one prominent action, like Change photo on your own profile.
+        .glassPill(cornerRadius: 24, interactive: true, tint: .glassProminent)
         .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
@@ -510,7 +568,7 @@ private struct ContactDetailContent: View {
         .foregroundStyle(Palette.ink)
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, minHeight: 49)
-        .hopCard(18)
+        .glassPill(cornerRadius: 18, interactive: true)
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
@@ -526,6 +584,42 @@ private struct ContactDetailContent: View {
                  value: isSaved ? live.addedAt.formatted(.dateTime.month(.abbreviated).year())
                                 : String(localized: "Not saved"))
         }
+        .fixedSize(horizontal: false, vertical: true)   // both tiles as tall as the taller
+        .glassGroup(spacing: 4)
+    }
+
+    /// Wi-Fi Aware pairing, on iPhones that have it (iOS 26+).
+    @ViewBuilder
+    private var nearby: some View {
+        if #available(iOS 26, *) {
+            if AwareRoute.isSupported, isSaved, !live.isBlocked {
+                let paired = kad.nearbyPairedPhones.contains(live.phone)
+                Button { showNearbyPairing = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: RouteSymbol.nearby)
+                            .foregroundStyle(Palette.ink)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(paired ? "Paired for nearby sending" : "Pair for nearby sending")
+                                .font(.headline)
+                            Text(paired ? "Straight phone to phone when you're close"
+                                        : "Faster when you're close, even with no internet")
+                                .font(.caption)
+                                .foregroundStyle(Palette.muted)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .foregroundStyle(Palette.muted)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glassPill(cornerRadius: 20)
+                    .contentShape(RoundedRectangle(cornerRadius: 20))
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     private func fact(symbol: String, title: String, value: String) -> some View {
@@ -535,8 +629,8 @@ private struct ContactDetailContent: View {
             Text(value).font(.headline)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .hopCard(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .glassPill(cornerRadius: 20)
         .accessibilityElement(children: .combine)
     }
 
@@ -558,6 +652,7 @@ private struct ContactDetailContent: View {
                 dangerPill("Delete", symbol: "trash") { confirmDelete = true }
             }
         }
+        .glassGroup(spacing: 4)
         .padding(.top, 6)
     }
 
@@ -570,7 +665,8 @@ private struct ContactDetailContent: View {
                 .minimumScaleFactor(0.8)
                 .foregroundStyle(.red)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(Color.red.opacity(0.08), in: Capsule())
+                .glassCapsule()
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -616,19 +712,5 @@ extension View {
     /// No blur: five animated blurs at once were part of the lag.
     func rise(_ index: Int, _ revealed: Bool) -> some View {
         modifier(Rise(index: index, revealed: revealed))
-    }
-}
-
-extension View {
-    /// The website's card: solid surface, one-point hairline, violet-tinted shadow.
-    func hopCard(_ radius: CGFloat) -> some View {
-        // Shadow on the shape only, so the text inside stays crisp.
-        background {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(Palette.surface)
-                .shadow(color: Palette.shadow, radius: 14, y: 6)
-        }
-        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .stroke(Palette.hairline, lineWidth: 1))
     }
 }

@@ -15,17 +15,17 @@ import os
 
 @MainActor
 final class TrustStore: ObservableObject {
-
+    
     static let shared = TrustStore(store: KeychainStore.shared)
-
+    
     private enum Account {
         static let pins = "trust.pins.v2"
         static let all = [pins]
     }
-
+    
     /// Previously pinned agreement keys stay acceptable for this long (§4 step 2).
     nonisolated static let agreementRetention: TimeInterval = 30 * 86_400
-
+    
     /// Result of evaluating a contact's certificate.
     enum Evaluation: Equatable {
         case newContact
@@ -35,12 +35,12 @@ final class TrustStore: ObservableObject {
         /// Callers must NOT treat this as a new contact, retry later.
         case unavailable
     }
-
+    
     private struct AgreementSighting: Codable, Equatable {
         var key: String
         var seenAt: Int64
     }
-
+    
     private struct Pin: Codable, Equatable {
         var signingKey: String
         var certificateJSON: String
@@ -52,25 +52,25 @@ final class TrustStore: ObservableObject {
         var pendingCertificateJSON: String?
         var pendingSigningKey: String?
     }
-
+    
     private let store: KeyValueSecureStore
     private var pins: [String: Pin] = [:]
     private var loaded = false
-
+    
     /// Injectable clock (tests).
     var now: () -> Date = { ServerClock.now() }
-
+    
     /// Phones whose signing key changed and the user has not accepted yet.
     /// Sending to these contacts must be refused (`ServiceError.keyChangeUnacknowledged`).
     @Published private(set) var pendingKeyChanges: Set<String> = []
-
+    
     init(store: KeyValueSecureStore) {
         self.store = store
         _ = ensureLoaded()
     }
-
+    
     // MARK: - Persistence
-
+    
     @discardableResult
     private func ensureLoaded() -> Bool {
         if loaded { return true }
@@ -89,7 +89,7 @@ final class TrustStore: ObservableObject {
         pendingKeyChanges = Set(pins.filter { $0.value.pendingCertificateJSON != nil }.keys)
         return true
     }
-
+    
     private func save() {
         guard loaded else { return }
         guard let data = try? JSONEncoder().encode(pins) else { return }
@@ -98,9 +98,9 @@ final class TrustStore: ObservableObject {
             Log.crypto.error("trust pins write failed: \(String(describing: error), privacy: .public)")
         }
     }
-
+    
     // MARK: - Evaluation (TOFU)
-
+    
     /// Pins the certificate's signing key on first sight; on a changed signing key
     /// records a pending change (which blocks sending) and reports it.
     /// A newer certificate carrying the **same** signing key (weekly agreement-key
@@ -109,7 +109,7 @@ final class TrustStore: ObservableObject {
     func evaluate(_ cert: IdentityCertificate) -> Evaluation {
         guard ensureLoaded() else { return .unavailable }
         let ts = Int64(now().timeIntervalSince1970)
-
+        
         guard var pin = pins[cert.phone] else {
             pins[cert.phone] = Pin(signingKey: cert.signingKey,
                                    certificateJSON: cert.encodedJSON(),
@@ -123,7 +123,7 @@ final class TrustStore: ObservableObject {
             Log.crypto.notice("pinned new contact \(PhoneNumber.masked(cert.phone), privacy: .private)")
             return .newContact
         }
-
+        
         if pin.signingKey == cert.signingKey {
             if cert.issuedAt >= pin.issuedAt {
                 pin.certificateJSON = cert.encodedJSON()
@@ -137,7 +137,7 @@ final class TrustStore: ObservableObject {
             }
             return .trusted
         }
-
+        
         // Different signing key → possible impersonation. Never auto-replace.
         let previous = pin.signingKey
         pin.pendingCertificateJSON = cert.encodedJSON()
@@ -148,7 +148,7 @@ final class TrustStore: ObservableObject {
         Log.crypto.error("signing key changed for \(PhoneNumber.masked(cert.phone), privacy: .private)")
         return .keyChanged(previousSigningKey: previous)
     }
-
+    
     private func record(_ pin: inout Pin, agreementKey: String, at ts: Int64) {
         let cutoff = ts - Int64(Self.agreementRetention)
         pin.agreementKeys.removeAll { $0.seenAt < cutoff }
@@ -167,9 +167,9 @@ final class TrustStore: ObservableObject {
             pin.agreementKeys = Array(pin.agreementKeys.prefix(16))
         }
     }
-
+    
     // MARK: - Pins
-
+    
     func pinnedCertificate(for phone: String) -> IdentityCertificate? {
         guard ensureLoaded(), let pin = pins[phone] else { return nil }
         // Decoding JSON on every call was wasted work: the chat screen asks
@@ -179,10 +179,15 @@ final class TrustStore: ObservableObject {
         decodedPins[phone] = (pin.certificateJSON, cert)
         return cert
     }
-
+    
     /// Last decoded certificate per phone, with the JSON it came from.
     private var decodedPins: [String: (json: String, cert: IdentityCertificate)] = [:]
-
+    
+    func numbers(withKey signingKey: String) -> [String] {
+        guard ensureLoaded() else { return []}
+        return pins.filter { $0.value.signingKey == signingKey }.map(\.key)
+    }
+    
     func pinnedSigningKey(for phone: String) -> String? {
         guard ensureLoaded() else { return nil }
         return pins[phone]?.signingKey

@@ -16,8 +16,8 @@ struct ChatHeader<Trailing: View>: View {
     let onTapTitle: () -> Void
     /// Shared with the contact panel so the avatar can fly into it.
     var avatarNamespace: Namespace.ID? = nil
-    /// True while the contact panel shows the avatar instead.
-    var hidesAvatar: Bool = false
+    /// Which card is open. While one is, it shows the avatar instead.
+    var cards: ChatCards? = nil
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
@@ -62,7 +62,7 @@ struct ChatHeader<Trailing: View>: View {
     }
 
     @ViewBuilder private var avatar: some View {
-        if hidesAvatar {
+        if cards?.isOpen == true {
             Color.clear.frame(width: 74, height: 74)
         } else if let avatarNamespace {
             AvatarView(name: title, imageURL: avatarURL, size: 74)
@@ -71,6 +71,17 @@ struct ChatHeader<Trailing: View>: View {
             AvatarView(name: title, imageURL: avatarURL, size: 74)
         }
     }
+}
+
+/// Which card is open over a chat. An object rather than two flags on the
+/// chat screen: only the views that read it redraw. As plain state, opening
+/// or closing a card redrew every message on screen.
+@Observable
+final class ChatCards {
+    var contact = false
+    var group = false
+
+    var isOpen: Bool { contact || group }
 }
 
 /// Identifiers shared between the chat header and the contact panel.

@@ -47,6 +47,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>hoppin uses the camera to scan contact verification QR codes and to take photos you send in a chat.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>hoppin shows the names from your contacts instead of phone numbers. Your contacts are never uploaded.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>hoppin uses Face ID to unlock the app when you turn on app lock.</string>
 	<key>NSLocalNetworkUsageDescription</key>
@@ -80,5 +82,15 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	<key>WiFiAwareServices</key>
+	<dict>
+		<key>_hoppin._tcp</key>
+		<dict>
+			<key>Publishable</key>
+			<dict/>
+			<key>Subscribable</key>
+			<dict/>
+		</dict>
+	</dict>
 </dict>
 </plist>

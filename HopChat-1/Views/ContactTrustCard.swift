@@ -77,7 +77,7 @@ struct ContactTrustCard: View {
             actions
         }
         .padding(16)
-        .hopCard(24)
+        .glassPill(cornerRadius: 24)
         .overlay {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .stroke(Palette.warn.opacity(state == .keyChanged ? 0.5 : 0), lineWidth: 1)
@@ -149,22 +149,35 @@ struct ContactTrustCard: View {
         }
     }
 
+    private struct StatusLook {
+        let text: String
+        var symbol: String?
+        let foreground: Color
+        let background: Color
+    }
+
+    private var statusLook: StatusLook {
+        if mode == .scanning {
+            return StatusLook(text: String(localized: "Scanning…"), symbol: "qrcode.viewfinder",
+                              foreground: Palette.muted, background: Palette.surfaceSunken)
+        }
+        switch state {
+        case .verified:
+            return StatusLook(text: String(localized: "Verified"), symbol: "checkmark.seal.fill",
+                              foreground: Palette.accent, background: Palette.accentSoft)
+        case .unverified:
+            return StatusLook(text: String(localized: "Not verified"),
+                              foreground: Palette.muted, background: Palette.surfaceSunken)
+        case .keyChanged:
+            return StatusLook(text: String(localized: "Security code changed"), symbol: "exclamationmark.triangle.fill",
+                              foreground: Palette.warn, background: Palette.warnSoft)
+        }
+    }
+
     /// The website's status pill: says the state in words, and "Scanning…"
     /// while the camera is up.
     private var pill: some View {
-        let look: (text: String, symbol: String?, fg: Color, bg: Color) = {
-            if mode == .scanning {
-                return (String(localized: "Scanning…"), "qrcode.viewfinder", Palette.muted, Palette.surfaceSunken)
-            }
-            switch state {
-            case .verified:
-                return (String(localized: "Verified"), "checkmark.seal.fill", Palette.accent, Palette.accentSoft)
-            case .unverified:
-                return (String(localized: "Not verified"), nil, Palette.muted, Palette.surfaceSunken)
-            case .keyChanged:
-                return (String(localized: "Security code changed"), "exclamationmark.triangle.fill", Palette.warn, Palette.warnSoft)
-            }
-        }()
+        let look = statusLook
         return HStack(spacing: 5) {
             if let symbol = look.symbol {
                 Image(systemName: symbol).font(.caption2.weight(.bold))
@@ -174,9 +187,9 @@ struct ContactTrustCard: View {
         }
         .font(.caption.weight(.semibold))
         .lineLimit(1)
-        .foregroundStyle(look.fg)
+        .foregroundStyle(look.foreground)
         .padding(.horizontal, 10).padding(.vertical, 5)
-        .background(look.bg, in: Capsule())
+        .background(look.background, in: Capsule())
         .animation(motion, value: mode)
     }
 
@@ -528,10 +541,10 @@ private struct PillLook: ViewModifier {
     let prominent: Bool
     func body(content: Content) -> some View {
         content
-            .foregroundStyle(prominent ? Palette.onInk : Palette.ink)
-            .background {
-                if prominent { Capsule().fill(Palette.inkFill) } else { Capsule().fill(Palette.surfaceSunken) }
-            }
+            .foregroundStyle(Palette.ink)
+            // Glass like the contact sheet's tiles; the prominent pill gets
+            // the same grey wash as its Message tile.
+            .glassCapsule(tint: prominent ? .glassProminent : nil)
             .contentShape(Capsule())
     }
 }
@@ -576,9 +589,9 @@ private struct SafetyNumberGrid: View {
     }
 }
 
-/// One group of five. The first time, the digits churn like a departures
-/// board until the number arrives, then lock left to right. After that, a
-/// new value rolls up over the old one, as on the website.
+/// One group of five. The first time, the digits wait for the card to settle,
+/// churn like a departures board until the number arrives, then lock left to
+/// right. After that, a new value rolls up over the old one, as on the website.
 private struct DigitGroup: View {
     let target: String?
     let index: Int
@@ -589,6 +602,12 @@ private struct DigitGroup: View {
     @State private var locked = false
     /// Bumped for each later change, so the new value enters as a new view.
     @State private var roll = 0
+    /// The churn has begun, so the number arriving mid-churn doesn't wait again.
+    @State private var churning = false
+
+    /// How long the digits hold still first. Twelve groups changing every
+    /// 60 ms were over half the app's work while the card was opening.
+    private static let settle: Duration = .milliseconds(450)
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -626,9 +645,14 @@ private struct DigitGroup: View {
             if let target { shown = target; locked = true }
             return
         }
+        if !churning {
+            try? await Task.sleep(for: Self.settle)
+            if Task.isCancelled { return }
+            churning = true
+        }
         // Churn until the number arrives, then a few more turns (more for
         // later groups) so they settle left to right, row by row.
-        var turns = target == nil ? Int.max : 2 + index
+        var turns = target == nil ? Int.max : 1 + index / 2
         while turns > 0 {
             shown = String((0..<5).map { _ in "0123456789".randomElement()! })
             try? await Task.sleep(for: .milliseconds(60))
