@@ -390,13 +390,12 @@ struct ChatListView: View {
                     }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive) {
+                    Button {
                         conversationToDelete = conversation
                     } label: {
                         Label("Delete", systemImage: "trash")
                     }
                     .tint(.red)
-                    .foregroundStyle(.white)
 
                     if let groupID = conversation.groupID,
                        store.group(id: groupID)?.isActive == true {
