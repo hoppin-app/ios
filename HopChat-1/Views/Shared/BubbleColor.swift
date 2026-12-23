@@ -59,6 +59,13 @@ nonisolated enum BubbleColor {
         return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
     }
 
+    /// For thin marks on glass, like the recording bars. The default violet is
+    /// too dark there in dark mode, so it becomes the accent, which turns
+    /// lavender. A picked colour stays as it is.
+    static func markColor(from stored: String) -> Color {
+        hex(from: stored) == defaultHex ? Palette.accent : color(from: stored)
+    }
+
     /// White or ink, whichever reads better on the bubble.
     static func textColor(from stored: String) -> Color {
         prefersDarkText(stored)

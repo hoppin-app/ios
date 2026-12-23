@@ -84,7 +84,7 @@ final class VoiceRecorder: ObservableObject {
                     guard !Task.isCancelled, let self, self.isRecording else { return }
                     recorder.updateMeters()
                     let decibels = recorder.averagePower(forChannel: 0)
-                    self.levels.samples.append(CGFloat(max(0, (decibels + 50) / 50)))
+                    self.levels.samples.append(VoiceShape.level(decibels: decibels))
                     if recorder.isRecording,
                        let elapsed = VoiceDuration.seconds(recorder.currentTime),
                        elapsed != self.elapsedSeconds {
