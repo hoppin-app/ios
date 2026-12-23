@@ -460,7 +460,7 @@ struct ChatComposer: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("Replying to \(preview.author): \(preview.snippet)"))
             }.contentShape(Rectangle())
-                .buttonStyle(.plain)
+                
           
             Button(action: onCancelReply) {
                 Image(systemName: "xmark.circle.fill")
@@ -471,7 +471,7 @@ struct ChatComposer: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Cancel reply"))
-        }
+        }.buttonStyle(.plain)
         .padding(.leading, 14)
         .padding(.trailing, 0)
         .glassPill()

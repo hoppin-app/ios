@@ -632,7 +632,8 @@ struct TextRoomView: View {
             onRetry: { retry(message) },
             onTapReply: { scrollTarget = $0 },
             onTapAvatar: { openMemberCard(message.fromPhone) },
-            album: album
+            album: album,
+            reply: reply
         )
         .contextMenu { menu(for: message) }
     }

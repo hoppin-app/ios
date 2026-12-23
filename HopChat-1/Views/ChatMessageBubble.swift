@@ -201,6 +201,22 @@ private struct ReplySnippetLabelStyle: LabelStyle {
     }
 }
 
+private struct ReplyingBadge: View {
+    let reply: ReplyState
+    let messageID: String
+
+    var body: some View {
+        if reply.preview?.messageID == messageID {
+            Image(systemName: "arrowshape.turn.up.left.fill")
+                .font(.caption2)
+                .foregroundStyle(Palette.onInk)
+                .padding(6)
+                .background(Palette.ink, in: Circle())
+                .transition(.scale.combined(with: .opacity))
+        }
+    }
+}
+
 // MARK: - Bubble
 
 struct ChatMessageBubble: View {
@@ -246,6 +262,7 @@ struct ChatMessageBubble: View {
     /// Photos sent together with this one: drawn as a swipeable card stack
     /// instead of a bubble. `message` is then the card in front.
     var album: PhotoAlbum? = nil
+    var reply: ReplyState? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Your bubbles' colour, from Settings › Bubble colour.
@@ -331,7 +348,13 @@ struct ChatMessageBubble: View {
                     }
                     .modifier(BubbleBackground(isMine: isMine, fill: bubbleFill, isBare: isAlbum,
                                                outlined: !isMine && theirHex == nil))
-
+                    .overlay(alignment: isMine ? .topLeading : .topTrailing) {
+                        if let reply {
+                            ReplyingBadge(reply: reply, messageID: message.id)
+                                .offset(x: isMine ? -6 : 6, y: -10)
+                        }
+                    }
+                    
                     if isMine && (showsFooter || message.status == .failed) {
                         footer
                     }
