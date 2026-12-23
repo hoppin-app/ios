@@ -122,45 +122,52 @@ struct ContactNumberChooser: View {
     /// `nil` when the user backs out.
     let onChoose: (String?) -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    /// Their name on two lines, as on their card; without one, the question.
+    private var title: String {
+        contact.name.isEmpty ? String(localized: "Choose a number") : contact.name
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
+            CardPage(title, subtitle: Text("Pick the number this person uses on hoppin.")) { revealed in
+                VStack(spacing: 10) {
                     ForEach(contact.numbers, id: \.self) { number in
-                        Button {
-                            onChoose(number)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(number)
-                                    .foregroundStyle(.primary)
-                                if let normalized = PhoneNumber.normalize(number), normalized != number {
-                                    Text(normalized)
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .frame(minHeight: 44)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                        tile(number)
                     }
-                } header: {
-                    Text(contact.name.isEmpty ? "Choose a number" : contact.name)
-                } footer: {
-                    Text("Pick the number this person uses on hoppin.")
                 }
+                .rise(1, revealed)
+            } accessory: {
+                HeroAvatar(name: contact.name)
             }
-            .appBackground()
-            .navigationTitle("Choose Number")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { onChoose(nil) }
                 }
             }
         }
+    }
+
+    private func tile(_ number: String) -> some View {
+        Button {
+            onChoose(number)
+        } label: {
+            HStack(spacing: 8) {
+                CardRowLabel(Text(verbatim: number), subtitle: normalized(number), symbol: "phone")
+                Spacer(minLength: 8)
+                CardChevron()
+            }
+            .cardRow()
+            .padding(.vertical, 4)
+            .cardSurface(cornerRadius: 22, interactive: true)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The full number, when the address book has it written another way.
+    private func normalized(_ number: String) -> Text? {
+        guard let full = PhoneNumber.normalize(number), full != number else { return nil }
+        return Text(verbatim: full)
     }
 }

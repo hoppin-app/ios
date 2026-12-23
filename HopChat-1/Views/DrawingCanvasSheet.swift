@@ -47,21 +47,43 @@ struct DrawingCanvasSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel(Text("Cancel"))
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        onSave(canvas.view.drawing)
-                        dismiss()
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        canvas.view.undoManager?.undo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
                     }
                     .disabled(canvas.isEmpty)
+                    .accessibilityLabel(Text("Undo"))
+
+                    Button {
+                        canvas.clear()
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .disabled(canvas.isEmpty)
+                    .accessibilityLabel(Text("Clear"))
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        onSave(canvas.view.drawing)
+                        dismiss()
+                    } label: {
+                        Image(systemName: "checkmark")
+                    }
+                    .disabled(canvas.isEmpty)
+                    .accessibilityLabel(Text("Done"))
                 }
             }
         }
     }
 
+    /// The inks and the eraser in one glass capsule under the canvas.
     private var tools: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             ForEach(DrawingInk.allCases) { ink in
                 let isSelected = canvas.ink == ink && !canvas.isErasing
                 Button {
@@ -72,46 +94,37 @@ struct DrawingCanvasSheet: View {
                         .frame(width: 26, height: 26)
                         .padding(3)
                         .overlay(Circle().strokeBorder(isSelected ? Palette.ink : Color.clear, lineWidth: 2))
-                        .frame(width: 44, height: 44)
+                        .frame(maxWidth: 46, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .accessibilityLabel(Text(ink.name))
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             }
 
-            Spacer(minLength: 0)
+            Rectangle()
+                .fill(Palette.hairlineStrong)
+                .frame(width: 1, height: 24)
+                .padding(.horizontal, 6)
+                .accessibilityHidden(true)
 
             Button {
                 canvas.toggleEraser()
             } label: {
                 Image(systemName: canvas.isErasing ? "eraser.fill" : "eraser")
                     .font(.title3)
-                    .frame(width: 44, height: 44)
+                    .foregroundStyle(Palette.ink)
+                    .frame(width: 34, height: 34)
+                    .background(Palette.ink.opacity(canvas.isErasing ? 0.12 : 0), in: Circle())
+                    .frame(maxWidth: 46, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(Text("Eraser"))
             .accessibilityAddTraits(canvas.isErasing ? [.isButton, .isSelected] : .isButton)
-
-            Button {
-                canvas.view.undoManager?.undo()
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-            }
-            .disabled(canvas.isEmpty)
-            .accessibilityLabel(Text("Undo"))
-
-            Button {
-                canvas.clear()
-            } label: {
-                Image(systemName: "trash")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-            }
-            .disabled(canvas.isEmpty)
-            .accessibilityLabel(Text("Clear"))
         }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .glassCapsule()
     }
 }
 

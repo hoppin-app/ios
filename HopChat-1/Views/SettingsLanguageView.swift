@@ -46,6 +46,15 @@ nonisolated enum AppLanguage: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The letters in the row's little circle.
+    var badge: String {
+        switch self {
+        case .system:     return "Aa"
+        case .english:    return "EN"
+        case .portuguese: return "PT"
+        }
+    }
+
     /// What goes into `AppleLanguages`; `nil` removes the key.
     var appleLanguages: [String]? {
         switch self {
@@ -82,72 +91,84 @@ struct SettingsLanguageView: View {
     private var selection: AppLanguage { .current(from: languageRaw) }
 
     var body: some View {
-        Form {
-            Group {
-                Section {
-                    ForEach(AppLanguage.allCases) { option in
-                        Button {
-                            choose(option)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(option.title)
-                                        .foregroundStyle(.primary)
-                                    if let subtitle = option.subtitle {
-                                        Text(subtitle)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer(minLength: 12)
-                                if option == selection {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(Color.accentColor)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(option == selection ? [.isButton, .isSelected] : .isButton)
-                    }
-                } header: {
-                    Text("Language")
-                } footer: {
-                    Text("The new language appears the next time you open hoppin. iOS keeps the language an app started with.")
+        CardPage(String(localized: "Language")) { revealed in
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(AppLanguage.allCases) { option in
+                    choice(option)
                 }
+                CardFootnote(Text("The new language appears the next time you open hoppin. iOS keeps the language an app started with."))
+            }
+            .rise(1, revealed)
 
-                if didChange {
-                    Section {
-                        Label {
-                            Text("Language saved. Close hoppin and open it again to see it.")
-                                .fixedSize(horizontal: false, vertical: true)
-                        } icon: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .foregroundStyle(.secondary)
+            if didChange {
+                GlassCard {
+                    CardInfoRow(CardRowLabel("Language saved. Close hoppin and open it again to see it.",
+                                             symbol: "arrow.clockwise"))
+                }
+                .transition(.opacity)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Button { openAppSettings() } label: {
+                    Label("Open hoppin in iOS Settings", systemImage: "gear")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Palette.ink)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .glassCapsule()
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(Text("Opens the iOS Settings page for hoppin"))
+                CardFootnote(Text("iOS also has a Preferred Language for each app, on hoppin's own Settings page."))
+            }
+            .padding(.top, 6)
+            .rise(2, revealed)
+        }
+    }
+
+    /// One language in its own card, with a violet ring round the chosen one.
+    private func choice(_ option: AppLanguage) -> some View {
+        let isSelected = option == selection
+        return Button { choose(option) } label: {
+            HStack(spacing: 12) {
+                Text(verbatim: option.badge)
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(Palette.ink)
+                    .frame(width: 38, height: 38)
+                    .background(Palette.ink.opacity(0.07), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option.title)
+                        .font(.body)
+                        .foregroundStyle(Palette.ink)
+                    if let subtitle = option.subtitle {
+                        Text(subtitle)
+                            .font(.footnote)
+                            .foregroundStyle(Palette.muted)
                     }
                 }
-
-                Section {
-                    Button {
-                        openAppSettings()
-                    } label: {
-                        Label("Open hoppin in iOS Settings", systemImage: "gear")
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityHint(Text("Opens the iOS Settings page for hoppin"))
-                } footer: {
-                    Text("iOS also has a Preferred Language for each app, on hoppin's own Settings page.")
+                Spacer(minLength: 12)
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(Palette.accent)
+                        .transition(.scale.combined(with: .opacity))
+                        .accessibilityHidden(true)
                 }
             }
-            .backdropListRows()
+            .padding(.horizontal, 14)
+            .frame(minHeight: 66)
+            .cardSurface(cornerRadius: 22, interactive: true)
+            .overlay {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(Palette.accent, lineWidth: 2)
+                    .opacity(isSelected ? 1 : 0)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
-        .appBackground()
-        .navigationTitle(Text("Language"))
-        .navigationBarTitleDisplayMode(.inline)
+        .buttonStyle(.plain)
+        .animation(.snappy, value: isSelected)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
     private func choose(_ option: AppLanguage) {

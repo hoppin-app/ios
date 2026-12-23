@@ -75,6 +75,31 @@ enum ConversationNaming {
 
 // MARK: - Chat list
 
+/// One action in the selection bar: its icon over its name, faded while there
+/// is nothing it could act on.
+private struct SelectionLabel: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    let color: Color
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .medium))
+                .frame(height: 24)
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(color)
+        .opacity(isEnabled ? 1 : 0.35)
+        .frame(maxWidth: .infinity, minHeight: 60)
+        .contentShape(Rectangle())
+    }
+}
+
 struct ChatListView: View {
 
     @StateObject private var store = ConversationStore.shared
@@ -112,7 +137,7 @@ struct ChatListView: View {
             // sits there) nor in select mode (its action bar does). Set from
             // the path so it slides back as the pop starts.
             .toolbar(path.isEmpty && !isSelecting ? .visible : .hidden, for: .tabBar)
-            .navigationTitle(showingArchived ? Text("Archived") : Text("Chats"))
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) { leadingToolbar(visible) }
@@ -221,6 +246,12 @@ struct ChatListView: View {
         }
     }
 
+    /// Counts the picked chats in select mode.
+    private var title: Text {
+        if isSelecting, !selection.isEmpty { return Text("\(selection.count) selected") }
+        return showingArchived ? Text("Archived") : Text("Chats")
+    }
+
     // MARK: Menu and selection
 
     @ViewBuilder
@@ -273,44 +304,42 @@ struct ChatListView: View {
         }
     }
 
+    /// The actions for the picked chats, floating where the tab bar was.
     private func selectionBar(_ visible: [ConversationSummary]) -> some View {
         let empty = selection.isEmpty
         let hasUnread = visible.contains { selection.contains($0.id) && $0.unread > 0 }
-        return HStack {
+        return HStack(spacing: 0) {
             Button {
                 store.setArchived(!showingArchived, for: Array(selection))
                 endSelecting()
             } label: {
-                Label(showingArchived ? "Unarchive" : "Archive",
-                      systemImage: showingArchived ? "tray.and.arrow.up" : "archivebox")
+                SelectionLabel(title: showingArchived ? "Unarchive" : "Archive",
+                               symbol: showingArchived ? "tray.and.arrow.up" : "archivebox",
+                               color: Palette.ink)
             }
             .disabled(empty)
-
-            Spacer()
 
             Button {
                 for id in selection { kad.markRead(conversationID: id) }
                 endSelecting()
             } label: {
-                Label("Read", systemImage: "envelope.open")
+                SelectionLabel(title: "Read", symbol: "envelope.open", color: Palette.ink)
             }
             .disabled(empty || !hasUnread)
-
-            Spacer()
 
             Button(role: .destructive) {
                 confirmBulkDelete = true
             } label: {
-                Label("Delete", systemImage: "trash")
+                SelectionLabel(title: "Delete", symbol: "trash", color: .red)
             }
             .disabled(empty)
         }
-        .labelStyle(.titleAndIcon)
-        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: 420)
+        .glassCapsule()
         .padding(.horizontal, 24)
-        .padding(.vertical, 14)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .padding(.bottom, 8)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 

@@ -136,16 +136,19 @@ nonisolated enum VerificationErrorText {
 // MARK: - Phone step
 
 /// Collects a phone number, previews the normalized E.164 form, and hands the
-/// raw text to `onSubmit`.
-struct PhoneNumberStep: View {
+/// raw text to `onSubmit`. `intro` goes between the title and the field.
+struct PhoneNumberStep<Intro: View>: View {
 
     let title: String
     let explanation: String
     var prefill: String = ""
+    /// The small label above the field, when `intro` separates it from the title.
+    var fieldLabel: LocalizedStringKey? = nil
     var submitTitle: String = String(localized: "Send Code")
+    var isEnabled = true
     /// Returns the normalized phone and the seconds until a resend is allowed.
     let onSubmit: (String) async throws -> Void
-    var onCancel: (() -> Void)? = nil
+    @ViewBuilder var intro: (Bool) -> Intro
 
     @State private var raw = ""
     @State private var isWorking = false
@@ -153,125 +156,81 @@ struct PhoneNumberStep: View {
     @FocusState private var focused: Bool
 
     private var normalized: String? { PhoneNumber.normalize(raw) }
-    private var canSubmit: Bool { normalized != nil && !isWorking }
+    private var canSubmit: Bool { normalized != nil && !isWorking && isEnabled }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Image(systemName: "phone.badge.checkmark")
-                        .font(.largeTitle)
-                        .foregroundStyle(Color.accentColor)
-                        .accessibilityHidden(true)
+        CardPage(title, subtitle: Text(explanation)) { revealed in
+            intro(revealed)
 
-                    Text(title)
-                        .hopTitle()
-
-                    Text(explanation)
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Phone number")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-
-                    TextField("+351 912 345 678", text: $raw)
-                        .font(.title3)
-                        // The phone pad hides "+" behind a long-press on 0 (and
-                        // hardware keyboards type it as "*"), which made
-                        // international numbers impossible to enter.
-                        .keyboardType(.numbersAndPunctuation)
-                        .textContentType(.telephoneNumber)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .onChange(of: raw) { _, new in
-                            let clean = PhoneNumber.sanitizeInput(new)
-                            if clean != new { raw = clean }
-                        }
-                        .focused($focused)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 14)
-                        .frame(minHeight: 44)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Palette.surface)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Palette.hairlineStrong, lineWidth: 1)
-                        )
-                        .accessibilityLabel(Text("Phone number, including country code"))
-                        .accessibilityIdentifier("verification.phoneField")
-                        .onSubmit { submit() }
-
-                    if let normalized {
-                        Label {
-                            Text("We'll verify \(normalized)")
-                        } icon: {
-                            Image(systemName: "checkmark.circle.fill")
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    } else if !raw.isEmpty {
-                        Label {
-                            Text("Add your country code, like +351 or +1.")
-                        } icon: {
-                            Image(systemName: "exclamationmark.circle.fill")
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(Palette.warn)
+            VStack(alignment: .leading, spacing: 6) {
+                if let fieldLabel { CardLabel(fieldLabel, top: 10) }
+                GlassCard(cornerRadius: 20) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Phone number")
+                            .font(.caption)
+                            .foregroundStyle(Palette.muted)
+                            .accessibilityHidden(true)
+                        phoneField
                     }
+                    .padding(14)
                 }
+                .contentShape(Rectangle())
+                .onTapGesture { focused = true }
 
-                if let errorText {
-                    ErrorNotice(text: errorText)
-                }
+                phoneStatus
+                    .font(.footnote)
+                    .padding(.horizontal, 16)
+            }
+            .rise(2, revealed)
 
-                Button {
-                    submit()
-                } label: {
-                    Group {
-                        if isWorking {
-                            ProgressView()
-                        } else {
-                            Text(submitTitle).font(.headline)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 28)
-                    .padding(.vertical, 12)
-                }
-                .buttonStyle(.ink)
+            CardFootnote(Text("Your number is sent to the hoppin server so it can text you a code and issue your certificate. It is never shared with other services."))
+                .rise(3, revealed)
+        } bottom: {
+            CardPageButton(Text(submitTitle), isWorking: isWorking, error: errorText) { submit() }
                 .disabled(!canSubmit)
                 .accessibilityIdentifier("verification.submit")
-
-                if let onCancel {
-                    Button(role: .cancel) {
-                        onCancel()
-                    } label: {
-                        Text("Cancel").frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                }
-
-                Text("Your number is sent to the hoppin server so it can text you a code and issue your certificate. It is never shared with other services.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: 24)
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 24)
-            .frame(maxWidth: 700)
-            .frame(maxWidth: .infinity)
         }
-        .scrollDismissesKeyboard(.interactively)
         .onAppear {
             if raw.isEmpty, !prefill.isEmpty { raw = prefill }
+        }
+    }
+
+    private var phoneField: some View {
+        TextField("+351 912 345 678", text: $raw)
+            .font(.title3.monospacedDigit())
+            // The phone pad hides "+" behind a long-press on 0 (and
+            // hardware keyboards type it as "*"), which made
+            // international numbers impossible to enter.
+            .keyboardType(.numbersAndPunctuation)
+            .textContentType(.telephoneNumber)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .onChange(of: raw) { _, new in
+                let clean = PhoneNumber.sanitizeInput(new)
+                if clean != new { raw = clean }
+            }
+            .focused($focused)
+            .frame(minHeight: 32)
+            .accessibilityLabel(Text("Phone number, including country code"))
+            .accessibilityIdentifier("verification.phoneField")
+            .onSubmit { submit() }
+    }
+
+    @ViewBuilder private var phoneStatus: some View {
+        if let normalized {
+            Label {
+                Text("We'll verify \(normalized)")
+            } icon: {
+                Image(systemName: "checkmark.circle.fill")
+            }
+            .foregroundStyle(Palette.muted)
+        } else if !raw.isEmpty {
+            Label {
+                Text("Add your country code, like +351 or +1.")
+            } icon: {
+                Image(systemName: "exclamationmark.circle.fill")
+            }
+            .foregroundStyle(Palette.warn)
         }
     }
 
@@ -289,6 +248,15 @@ struct PhoneNumberStep: View {
             }
             isWorking = false
         }
+    }
+}
+
+extension PhoneNumberStep where Intro == EmptyView {
+    init(title: String, explanation: String, prefill: String = "",
+         submitTitle: String = String(localized: "Send Code"),
+         onSubmit: @escaping (String) async throws -> Void) {
+        self.init(title: title, explanation: explanation, prefill: prefill,
+                  submitTitle: submitTitle, onSubmit: onSubmit) { _ in EmptyView() }
     }
 }
 
@@ -312,84 +280,63 @@ struct VerificationCodeStep: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Image(systemName: "envelope.badge.shield.half.filled")
-                        .font(.largeTitle)
-                        .foregroundStyle(Color.accentColor)
-                        .accessibilityHidden(true)
+        CardPage(String(localized: "Enter Your Code"),
+                 subtitle: Text("We sent a 6-digit code by SMS to \(phone). It expires in 10 minutes.")) { revealed in
+            // There from the start: it takes the keyboard as the page opens.
+            codeField
 
-                    Text("Enter Your Code")
-                        .hopTitle()
-
-                    Text("We sent a 6-digit code by SMS to \(phone). It expires in 10 minutes.")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                TextField("000000", text: $code)
-                    .font(.system(.largeTitle, design: .monospaced).weight(.semibold))
-                    .multilineTextAlignment(.center)
-                    .tracking(8)
-                    .keyboardType(.numberPad)
-                    .textContentType(.oneTimeCode)
-                    .focused($focused)
-                    .padding(.vertical, 16)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Palette.surface)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Palette.hairlineStrong, lineWidth: 1)
-                    )
-                    .accessibilityLabel(Text("Six digit verification code"))
-                    .onChange(of: code) { _, new in
-                        let digits = String(new.filter(\.isNumber).prefix(6))
-                        if digits != new { code = digits }
-                        if digits.count == 6, !isWorking { confirm() }
-                    }
-
-                if let errorText {
-                    ErrorNotice(text: errorText)
-                }
-
-                Button {
-                    confirm()
-                } label: {
-                    Group {
-                        if isWorking {
-                            ProgressView()
-                        } else {
-                            Text("Verify").font(.headline)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 28)
-                    .padding(.vertical, 12)
-                }
-                .buttonStyle(.ink)
-                .disabled(code.count != 6 || isWorking)
-
-                ResendRow(countdown: countdown,
-                          isWorking: isWorking,
-                          onResend: resend,
-                          onBack: onBack)
-
-                Spacer(minLength: 24)
+            if let errorText {
+                ErrorNotice(text: errorText)
+                    .padding(.horizontal, 4)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 24)
-            .frame(maxWidth: 700)
-            .frame(maxWidth: .infinity)
+
+            if isWorking {
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            } else if code.count == 6 {
+                // Six digits confirm on their own. This is for the rare time
+                // they were typed while another request was running.
+                Button("Verify") { confirm() }
+                    .buttonStyle(CardChipButtonStyle())
+                    .frame(maxWidth: .infinity)
+            }
+
+            ResendRow(countdown: countdown,
+                      isWorking: isWorking,
+                      onResend: resend,
+                      onBack: onBack)
+                .rise(1, revealed)
         }
-        .scrollDismissesKeyboard(.interactively)
         .onAppear {
             focused = true
             if countdown.token == 0 { startCountdown(retryAfter) }
         }
+    }
+
+    /// Six boxes drawn over one real field. The field stays a single plain
+    /// `TextField`, so the keyboard's "From Messages" code still fills it.
+    private var codeField: some View {
+        TextField(text: $code) { Text(verbatim: "") }
+            .font(.system(.title, design: .monospaced))
+            .foregroundStyle(.clear)
+            .tint(.clear)
+            .keyboardType(.numberPad)
+            .textContentType(.oneTimeCode)
+            .focused($focused)
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .accessibilityLabel(Text("Six digit verification code"))
+            .onChange(of: code) { _, new in
+                let digits = String(new.filter(\.isNumber).prefix(6))
+                if digits != new { code = digits }
+                if digits.count == 6, !isWorking { confirm() }
+            }
+            .background {
+                CodeBoxes(code: code, isFocused: focused)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { focused = true }
     }
 
     private func startCountdown(_ seconds: Int) {
@@ -451,34 +398,29 @@ private struct ResendRow: View {
     @State private var remaining = 0
 
     var body: some View {
-        HStack {
+        HStack(spacing: 12) {
             if remaining > 0 {
-                Text("Resend in \(remaining)s")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(minHeight: 44)
+                pill(Text("Resend in \(remaining)s"), color: Palette.muted)
+                    .monospacedDigit()
                     .accessibilityLabel(Text("You can request a new code in \(remaining) seconds"))
             } else {
                 Button {
                     onResend()
                 } label: {
-                    Text("Send a new code")
-                        .font(.subheadline)
-                        .frame(minHeight: 44)
+                    pill(Text("Send a new code"), color: Palette.ink, interactive: true)
                 }
+                .buttonStyle(.plain)
                 .disabled(isWorking)
             }
-
-            Spacer()
 
             Button {
                 onBack()
             } label: {
-                Text("Wrong number?")
-                    .font(.subheadline)
-                    .frame(minHeight: 44)
+                pill(Text("Wrong number?"), color: Palette.ink, interactive: true)
             }
+            .buttonStyle(.plain)
         }
+        .glassGroup(spacing: 4)
         .task(id: countdown) {
             remaining = countdown.seconds
             while remaining > 0 {
@@ -487,6 +429,43 @@ private struct ResendRow: View {
                 remaining -= 1
             }
         }
+    }
+
+    private func pill(_ text: Text, color: Color, interactive: Bool = false) -> some View {
+        text
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .glassCapsule(interactive: interactive)
+            .contentShape(Capsule())
+    }
+}
+
+/// The code's six boxes, with a violet ring round the next one to fill.
+private struct CodeBoxes: View {
+    let code: String
+    let isFocused: Bool
+
+    var body: some View {
+        let digits = Array(code)
+        HStack(spacing: 8) {
+            ForEach(0..<6, id: \.self) { index in
+                Text(verbatim: index < digits.count ? String(digits[index]) : "")
+                    .font(.system(.title, design: .rounded, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .frame(maxWidth: .infinity, minHeight: 60)
+                    .cardSurface(cornerRadius: 16)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Palette.accent, lineWidth: 2)
+                            .opacity(isFocused && index == digits.count ? 1 : 0)
+                    }
+            }
+        }
+        .animation(.snappy(duration: 0.15), value: digits.count)
     }
 }
 

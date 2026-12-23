@@ -49,91 +49,27 @@ struct ReportView: View {
         store.recentMessages(with: contact.phone, limit: 20)
     }
 
+    private var needsDetails: Bool {
+        reason == .other && details.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Picker("Reason", selection: $reason) {
-                        ForEach(ReportReason.allCases) { r in
-                            Text(r.title).tag(r)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                } header: {
-                    Text("Why are you reporting \(contact.displayName)?")
+            CardPage(String(localized: "Report"), name: contact.displayName) { revealed in
+                reasonSection.rise(1, revealed)
+                detailsSection.rise(2, revealed)
+                evidenceSection.rise(3, revealed)
+                blockSection.rise(4, revealed)
+            } accessory: {
+                HeroAvatar(name: contact.displayName,
+                           imageURL: contact.avatarFilename.map { store.avatarURL($0) })
+            } bottom: {
+                CardPageButton(Text("Submit Report"), isDestructive: true,
+                               isWorking: isSubmitting, error: errorMessage) {
+                    Task { await submit() }
                 }
-
-                Section {
-                    TextField("Add details (optional)", text: $details, axis: .vertical)
-                        .lineLimit(3...6)
-                        .accessibilityLabel(Text("Additional details, optional"))
-                } footer: {
-                    Text(reason == .other
-                         ? "Tell us what happened so we can review it."
-                         : "Anything else we should know?")
-                }
-
-                Section {
-                    Toggle("Include my recent messages from this person so we can review them",
-                           isOn: $includeMessages)
-                        .frame(minHeight: 44)
-                    if includeMessages && !evidence.isEmpty {
-                        DisclosureGroup("Preview what would be sent (\(evidence.count))") {
-                            ForEach(evidence) { message in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(message.body)
-                                        .font(.footnote)
-                                    Text(message.timestamp, style: .date)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.vertical, 2)
-                            }
-                        }
-                    }
-                } header: {
-                    Text("Evidence")
-                } footer: {
-                    if includeMessages {
-                        Text(evidence.isEmpty
-                             ? "You have no received messages from this person to include."
-                             : "These messages will be sent to the hoppin operator in readable form. Nothing else from your chats is shared.")
-                    } else {
-                        Text("Off by default. Your messages stay end-to-end encrypted and the operator cannot read them unless you turn this on.")
-                    }
-                }
-
-                Section {
-                    Toggle("Block this person too", isOn: $blockToo)
-                        .frame(minHeight: 44)
-                } footer: {
-                    Text("Blocking stops their messages from reaching you. You can unblock them later from their contact page.")
-                }
-
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage).foregroundStyle(.red)
-                    }
-                }
-
-                Section {
-                    Button(role: .destructive) {
-                        Task { await submit() }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if isSubmitting { ProgressView() } else { Text("Submit Report") }
-                            Spacer()
-                        }
-                        .frame(minHeight: 44)
-                    }
-                    .disabled(isSubmitting || (reason == .other && details.trimmingCharacters(in: .whitespaces).isEmpty))
-                }
+                .disabled(isSubmitting || needsDetails)
             }
-            .appBackground()
-            .navigationTitle("Report")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -146,6 +82,108 @@ struct ReportView: View {
                      ? "Thanks, we'll review it. This person is now blocked."
                      : "Thanks, we'll review it.")
             }
+        }
+    }
+
+    // MARK: Reason
+
+    private var reasonSection: some View {
+        GlassCard {
+            ForEach(Array(ReportReason.allCases.enumerated()), id: \.element) { index, option in
+                if index > 0 { CardDivider(inset: 16) }
+                let isSelected = option == reason
+                Button {
+                    withAnimation(.snappy) { reason = option }
+                } label: {
+                    HStack(spacing: 8) {
+                        CardRowLabel(Text(option.title))
+                        Spacer(minLength: 8)
+                        if isSelected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(Palette.accent)
+                                .transition(.scale.combined(with: .opacity))
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .cardRow()
+                }
+                .buttonStyle(CardRowButtonStyle())
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+    }
+
+    // MARK: Details
+
+    private var detailsSection: some View {
+        CardSection(footnote: Text(reason == .other
+                                   ? "Tell us what happened so we can review it."
+                                   : "Anything else we should know?")) {
+            TextField("Add details (optional)", text: $details, axis: .vertical)
+                .lineLimit(2...6)
+                .padding(16)
+                .accessibilityLabel(Text("Additional details, optional"))
+        }
+    }
+
+    // MARK: Evidence
+
+    private var evidenceSection: some View {
+        CardSection(title: "Evidence", footnote: evidenceNote) {
+            Toggle(isOn: $includeMessages.animation(.snappy)) {
+                CardRowLabel("Include recent messages",
+                             subtitle: Text("The ones this person sent you."),
+                             symbol: "text.bubble")
+            }
+            .cardRow()
+
+            if includeMessages && !evidence.isEmpty {
+                CardDivider(inset: 16)
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(evidence) { message in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(message.body)
+                                    .font(.footnote)
+                                    .foregroundStyle(Palette.ink)
+                                Text(message.timestamp, style: .date)
+                                    .font(.caption2)
+                                    .foregroundStyle(Palette.muted)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 10)
+                } label: {
+                    Text("Preview what would be sent (\(evidence.count))")
+                        .font(.subheadline)
+                        .foregroundStyle(Palette.ink)
+                }
+                .tint(Palette.muted)
+                .padding(16)
+            }
+        }
+    }
+
+    /// What including messages means, said before anything leaves the phone.
+    private var evidenceNote: Text {
+        guard includeMessages else {
+            return Text("Off by default. Your messages stay end-to-end encrypted and the operator cannot read them unless you turn this on.")
+        }
+        return Text(evidence.isEmpty
+                    ? "You have no received messages from this person to include."
+                    : "These messages will be sent to the hoppin operator in readable form. Nothing else from your chats is shared.")
+    }
+
+    // MARK: Block
+
+    private var blockSection: some View {
+        CardSection(footnote: Text("Blocking stops their messages from reaching you. You can unblock them later from their contact page.")) {
+            Toggle(isOn: $blockToo) {
+                CardRowLabel("Block this person too", symbol: "hand.raised")
+            }
+            .cardRow()
         }
     }
 

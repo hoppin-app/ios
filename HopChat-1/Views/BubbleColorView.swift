@@ -35,32 +35,21 @@ struct BubbleColorView: View {
     }
 
     var body: some View {
-        Form {
-            Group {
-                Section {
-                    preview
-                }
+        CardPage(String(localized: "Bubble colour")) { revealed in
+            preview.rise(1, revealed)
 
-                Section {
-                    Toggle(isOn: $colorsTheirs.animation(.snappy)) {
-                        Text("Colour their bubbles")
+            VStack(alignment: .leading, spacing: 10) {
+                if colorsTheirs {
+                    Picker(selection: $side) {
+                        Text("Yours").tag(Side.mine)
+                        Text("Theirs").tag(Side.theirs)
+                    } label: {
+                        Text("Bubbles to colour")
                     }
-                } footer: {
-                    Text("Their messages get a colour of your choosing too, never the same as yours. Only you see it.")
+                    .pickerStyle(.segmented)
+                    .transition(.opacity)
                 }
-
-                Section {
-                    if colorsTheirs {
-                        Picker(selection: $side) {
-                            Text("Yours").tag(Side.mine)
-                            Text("Theirs").tag(Side.theirs)
-                        } label: {
-                            Text("Bubbles to colour")
-                        }
-                        .pickerStyle(.segmented)
-                        .listRowSeparator(.hidden)
-                    }
-
+                CardSection(footnote: Text("Text on the bubbles turns white or black, whichever is easier to read.")) {
                     LazyVGrid(columns: columns, spacing: 16) {
                         ForEach(BubbleColor.presets) { preset in
                             BubbleSwatch(preset: preset,
@@ -70,20 +59,25 @@ struct BubbleColorView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 6)
-
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 16)
+                    CardDivider(inset: 0)
                     ColorPicker(selection: customBinding, supportsOpacity: false) {
-                        Text("Custom colour")
+                        CardRowLabel("Custom colour", symbol: "eyedropper")
                     }
-                } footer: {
-                    Text("Text on the bubbles turns white or black, whichever is easier to read.")
+                    .cardRow()
                 }
             }
-            .backdropListRows()
+            .rise(2, revealed)
+
+            CardSection(footnote: Text("Their messages get a colour of your choosing too, never the same as yours. Only you see it.")) {
+                Toggle(isOn: $colorsTheirs.animation(.snappy)) {
+                    CardRowLabel("Colour their bubbles", symbol: "bubble.left.and.bubble.right")
+                }
+                .cardRow()
+            }
+            .rise(3, revealed)
         }
-        .appBackground()
-        .navigationTitle(Text("Bubble colour"))
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// Their message and yours, as a chat will show them.
@@ -113,7 +107,7 @@ struct BubbleColorView: View {
                 .background(BubbleColor.color(from: bubbleHex), in: BubbleShape(isFromMe: true))
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 14)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Preview of your chat bubbles"))
     }

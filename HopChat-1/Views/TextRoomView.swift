@@ -852,7 +852,6 @@ struct TextRoomView: View {
                     Task { await kad.acceptKeyChange(phone: phone) }
                 }
             )
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .padding(.horizontal, 16)
         } else if !isEncryptionReady {
             inlineNote(icon: "lock.trianglebadge.exclamationmark",
