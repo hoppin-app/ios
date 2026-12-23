@@ -232,6 +232,8 @@ final class KademliaService: ObservableObject {
     /// the relay instead of waiting out the LAN timeout every time. Cleared as
     /// soon as the peer is heard from again.
     private var lanSilentUntil: [String: Date] = [:]
+    
+    private var noAccountUntil: [String: Date] = [:]
     /// phone → where that contact said it can be reached across the internet.
     private var directCandidates: [String: DirectCandidate] = [:]
     /// phone → the addresses we last told them about, so an unchanged address
@@ -277,7 +279,11 @@ final class KademliaService: ObservableObject {
     private var now: Date { clock() }
 
     // MARK: - Lifecycle
-
+    
+    private func hasNoAccount(_ phone: String) -> Bool {
+        (noAccountUntil[phone] ?? .distantPast) > now
+    }
+    
     func start() async {
         guard !isRunning else { return }
 
@@ -812,6 +818,7 @@ final class KademliaService: ObservableObject {
 
         // 5. Encrypted store-and-forward relay. Only a message or a photo
         //    rings their phone; receipts and updates wait for the next open.
+        guard !hasNoAccount(phone) else { return nil }
         do {
             try await server.deposit(envelope, notify: payload.isStoredMessage)
             setOnline()
@@ -896,13 +903,14 @@ final class KademliaService: ObservableObject {
             $0.isOnline() && $0.certificateJSON == pinned?.encodedJSON()
         } ?? false
 
-        if !force, let pinned, isFresh || provenOnLAN || !pathSatisfied,
+        if !force, let pinned, isFresh || provenOnLAN || !pathSatisfied || hasNoAccount(phone),
            pinned.isValid(serverKeyBase64: server.serverKeyBase64, now: now) {
             return pinned
         }
-
+        if !force, hasNoAccount(phone) { return nil }
         do {
             guard let fetched = try await server.lookupCertificate(phone: phone) else {
+                noAccountUntil[phone] = now.addingTimeInterval(3600)
                 // Not registered. Fall back to a still-valid pin if we have one.
                 if let pinned, pinned.isValid(serverKeyBase64: server.serverKeyBase64, now: now) { return pinned }
                 return nil
@@ -913,6 +921,7 @@ final class KademliaService: ObservableObject {
                 return nil
             }
             certificateRefreshedAt[phone] = now
+            noAccountUntil[phone] = nil
             return applyTrust(fetched, for: phone)
         } catch {
             Log.net.debug("Certificate lookup failed: \(String(describing: error), privacy: .public)")
@@ -1246,6 +1255,7 @@ final class KademliaService: ObservableObject {
         }
 
         lastHeardFrom[sender] = now
+        noAccountUntil[sender] = nil
         updatePresence()
 
         let route: MessageRoute = viaAware ? .nearby : (viaLAN ? .direct : (viaMesh ? .mesh : .relay))
