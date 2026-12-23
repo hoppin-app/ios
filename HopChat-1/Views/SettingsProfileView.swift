@@ -179,7 +179,7 @@ struct SettingsProfileView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                     }
-                    if myPhone.isEmpty {
+                    if !myPhone.isEmpty {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.title3)
                             .foregroundStyle(Palette.accent)

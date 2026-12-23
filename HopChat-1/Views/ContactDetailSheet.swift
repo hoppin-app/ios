@@ -714,17 +714,3 @@ extension View {
         modifier(Rise(index: index, revealed: revealed))
     }
 }
-
-extension View {
-    /// The website's card: solid surface, one-point hairline, violet-tinted shadow.
-    func hopCard(_ radius: CGFloat) -> some View {
-        // Shadow on the shape only, so the text inside stays crisp.
-        background {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(Palette.surface)
-                .shadow(color: Palette.shadow, radius: 14, y: 6)
-        }
-        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .stroke(Palette.hairline, lineWidth: 1))
-    }
-}

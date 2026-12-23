@@ -53,8 +53,13 @@ private struct GroupDetailContent: View {
     @State private var showLeaveConfirmation = false
     @State private var errorMessage: String?
     @State private var isWorking = false
+    /// Drives the cascade: tiles rise in one after another once this flips.
     @State private var revealed = false
-    
+    /// Everything below the first tiles joins a frame later and then rises,
+    /// as on the contact card, so it doesn't hold up the opening.
+    @State private var restBuilt = false
+    @State private var restRevealed = false
+
     @State private var showPicker = false
     @State private var pickedItem: PhotosPickerItem?
     @State private var showPhoto = false
@@ -79,9 +84,18 @@ private struct GroupDetailContent: View {
             guard !revealed else { return }
             if reduceMotion {
                 revealed = true
+                restBuilt = true
+                restRevealed = true
             } else {
-                // Next run loop, so the cascade animates from its start state.
-                Task { @MainActor in revealed = true }
+                let frame = Duration.milliseconds(16)
+                Task { @MainActor in
+                    // Next run loop, so the cascade animates from its start state.
+                    revealed = true
+                    try? await Task.sleep(for: frame)
+                    restBuilt = true
+                    try? await Task.sleep(for: frame)
+                    restRevealed = true
+                }
             }
         }
     }
@@ -92,10 +106,12 @@ private struct GroupDetailContent: View {
                 hero(group)
                 if let errorMessage { errorBox(errorMessage) }
                 actions(group).rise(1, revealed)
-                membersCard(group).rise(2, revealed)
-                facts(group).rise(3, revealed)
-                if group.isActive {
-                    leavePill.rise(4, revealed)
+                if restBuilt {
+                    membersCard(group).rise(2, restRevealed)
+                    facts(group).rise(3, restRevealed)
+                    if group.isActive {
+                        leavePill.rise(4, restRevealed)
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -243,10 +259,8 @@ private struct GroupDetailContent: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Palette.muted)
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Palette.surfaceSunken, in: Capsule())
+                        .glassCapsule(interactive: false)
                         .padding(.top, 8)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        
                 }
             }
             .accessibilityElement(children: .combine)
@@ -285,10 +299,9 @@ private struct GroupDetailContent: View {
                     .overlay(alignment: .bottomTrailing) {
                         Image(systemName: "camera.fill")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Palette.onInk)
-                            .frame(width: 28, height: 28)
-                            .background(Palette.ink, in: Circle())
-                            .overlay(Circle().stroke(Palette.canvas, lineWidth: 2))
+                            .foregroundStyle(Palette.ink)
+                            .frame(width: 30, height: 30)
+                            .glassCircle(interactive: false)
                             .offset(x: 2, y: 2)
                     }
             }
@@ -315,8 +328,9 @@ private struct GroupDetailContent: View {
                     .clipShape(Circle())
                     .avatarZoomSource(id: "group-photo", in: photoZoom, size: 84, shadow: true)
             } else {
-                Circle().fill(Palette.canvas)
-                    .overlay(Circle().fill(Palette.ink.opacity(0.08)))
+                // AvatarView's quiet look, with initials sized for a hero.
+                Color.clear
+                    .glassCircle(interactive: false)
                     .overlay(Text(AvatarView.initials(for: group.name))
                         .font(.system(size: 30, weight: .semibold, design: .rounded))
                         .foregroundStyle(Palette.muted))
@@ -343,7 +357,7 @@ private struct GroupDetailContent: View {
         .foregroundStyle(.red)
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .glassPill(cornerRadius: 18)
     }
 
     // MARK: Actions
@@ -357,10 +371,11 @@ private struct GroupDetailContent: View {
                     Spacer()
                     Text("Message").font(.headline)
                 }
-                .foregroundStyle(Palette.onInk)
+                .foregroundStyle(Palette.ink)
                 .padding(16)
                 .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
-                .background(Palette.inkFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                // The one prominent action, like Message on a contact.
+                .glassPill(cornerRadius: 24, interactive: true, tint: .glassProminent)
                 .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -382,6 +397,9 @@ private struct GroupDetailContent: View {
             }
             .frame(maxWidth: .infinity)
         }
+        // Rendered together; a small spacing so the tiles don't melt into
+        // each other across the 12 pt gaps.
+        .glassGroup(spacing: 4)
     }
 
     private var translateTile: some View {
@@ -418,7 +436,7 @@ private struct GroupDetailContent: View {
         .foregroundStyle(Palette.ink)
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, minHeight: 49)
-        .hopCard(18)
+        .glassPill(cornerRadius: 18, interactive: true)
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
@@ -450,9 +468,10 @@ private struct GroupDetailContent: View {
                 Button { showAddMembers = true } label: {
                     Label("Add Members", systemImage: "person.badge.plus")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Palette.onInk)
+                        .foregroundStyle(Palette.ink)
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(Palette.inkFill, in: Capsule())
+                        .glassCapsule(tint: .glassProminent)
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .disabled(atLimit)
@@ -468,7 +487,7 @@ private struct GroupDetailContent: View {
             }
         }
         .padding(16)
-        .hopCard(24)
+        .glassPill(cornerRadius: 24)
     }
 
     @ViewBuilder
@@ -539,6 +558,8 @@ private struct GroupDetailContent: View {
                  title: String(localized: "Created"),
                  value: group.createdAt.formatted(.dateTime.month(.abbreviated).year()))
         }
+        .fixedSize(horizontal: false, vertical: true)   // both tiles as tall as the taller
+        .glassGroup(spacing: 4)
     }
 
     private func fact(symbol: String, title: String, value: String) -> some View {
@@ -548,8 +569,8 @@ private struct GroupDetailContent: View {
             Text(value).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .hopCard(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .glassPill(cornerRadius: 20)
         .accessibilityElement(children: .combine)
     }
 
@@ -561,7 +582,8 @@ private struct GroupDetailContent: View {
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.red)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(Color.red.opacity(0.08), in: Capsule())
+                .glassCapsule()
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .padding(.top, 6)
