@@ -963,7 +963,7 @@ struct TextRoomView: View {
     
     private var blockedReason: String? {
         if contact?.isBlocked == true {
-            return String(localized: "You've blocked this contact")
+            return String(localized: "You've blocked this contact.")
         }
         
         if !keyChangePhones.isEmpty {
