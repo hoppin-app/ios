@@ -713,6 +713,7 @@ final class KademliaService: ObservableObject {
         var routes: [MessageRoute] = []
         var reached: [String] = []
         for recipient in recipients {
+            if let groupID, isMissingInvite(recipient, groupID: groupID) { continue }
             if let route = await sendPayload(payload, to: recipient, envelopeID: messageID) {
                 routes.append(route)
                 if route != .mesh { reached.append(recipient) }
@@ -1739,10 +1740,17 @@ final class KademliaService: ObservableObject {
         let payload = ChatPayload(kind: .deleteForEveryone,
                                   refIDs: [messageID],
                                   groupID: ConversationStore.groupID(from: conversationID))
-        /*for recipient in recipients(for: conversationID) {
-            _ = await sendPayload(payload, to: recipient, envelopeID: UUID().uuidString)
-        }*/
+
         await sendUpdate(payload, to:recipients(for: conversationID))
+    }
+    
+    private func isMissingInvite(_ phone: String, groupID: String) -> Bool {
+        store.pendingUpdates.contains {
+            update in update.payload.kind == .groupCreate
+            && update.payload.groupID == groupID
+            && update.waitingFor.contains(phone)
+            && (pathSatisfied || !update.sentOverMesh.contains(phone))
+        }
     }
     
     private func sendUpdate(_ payload: ChatPayload, to phones: [String]) async {
@@ -1758,7 +1766,7 @@ final class KademliaService: ObservableObject {
     private func sendPendingUpdates(to phones: [String]? = nil) async {
         var stuck: Set<String> = []
         for update in store.pendingUpdates {
-            if now.timeIntervalSince(update.createdAt) > 7 * 3600 {
+            if now.timeIntervalSince(update.createdAt) > 7 * 86_400 {
                 store.removePendingUpdate(update.id)
                 continue
             }
@@ -1884,9 +1892,6 @@ final class KademliaService: ObservableObject {
            let jpeg = try? Data(contentsOf: store.avatarURL(filename)) {
             var payload = groupPayload(group, kind: .groupUpdate)
             payload.avatarJPEGBase64 = jpeg.base64EncodedString()
-            /*for phone in newcomers {
-                _ = await sendPayload(payload, to: phone, envelopeID: UUID().uuidString)
-            }*/
             await sendUpdate(payload, to:newcomers.sorted())
         }
     }
@@ -1916,9 +1921,6 @@ final class KademliaService: ObservableObject {
         var payload = groupPayload(group, kind: .groupUpdate)
         // "" tells members the photo was removed; nil would mean "unchanged".
         payload.avatarJPEGBase64 = jpeg?.base64EncodedString() ?? ""
-        /*for member in group.members where member != myPhone {
-            _ = await sendPayload(payload, to: member, envelopeID: UUID().uuidString)
-        }*/
         await sendUpdate(payload, to:group.members)
     }
 
@@ -1935,9 +1937,6 @@ final class KademliaService: ObservableObject {
         }
 
         let payload = ChatPayload(kind: .groupLeave, groupID: groupID)
-        /*for member in others {
-            _ = await sendPayload(payload, to: member, envelopeID: UUID().uuidString)
-        }*/
         await sendUpdate(payload, to:others)
     }
 
@@ -1960,10 +1959,6 @@ final class KademliaService: ObservableObject {
                                 kind: ChatPayload.Kind,
                                 to explicit: [String]? = nil) async {
         let payload = groupPayload(group, kind: kind)
-        /*let targets = (explicit ?? group.members).filter { $0 != myPhone }
-        for member in Set(targets) {
-            _ = await sendPayload(payload, to: member, envelopeID: UUID().uuidString)
-        }*/
         await sendUpdate(payload, to:explicit ?? group.members)
     }
 
