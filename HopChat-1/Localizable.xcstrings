@@ -10418,9 +10418,6 @@
         }
       }
     },
-    "You've blocked this contact" : {
-
-    },
     "You've blocked this contact." : {
       "extractionState" : "manual",
       "localizations" : {
