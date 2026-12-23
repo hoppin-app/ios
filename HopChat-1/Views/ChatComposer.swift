@@ -83,7 +83,7 @@ struct ChatComposer: View {
 
     private var voiceTimerText: String {
         if voice.isRecording {
-            return "\(VoiceDuration.format(voice.elapsedSeconds)) / \(VoiceDuration.format(Int(VoiceRecorder.maxDuration)))"
+            return VoiceDuration.format(voice.elapsedSeconds)
         }
         if let duration = voice.recordedDurationSeconds {
             return VoiceDuration.format(duration)
@@ -353,15 +353,17 @@ struct ChatComposer: View {
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     if voice.isRecording {
-                        Circle()
-                            .fill(.red)
-                            .frame(width: 8, height: 8)
-                            .accessibilityHidden(true)
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: 8))
+                            .foregroundStyle(.red)
+                            .symbolEffect(.pulse)
                     }
                     Text(verbatim: voiceTimerText)
                         .font(.body.monospacedDigit())
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
+                        .foregroundStyle(voice.isRecording && voice.elapsedSeconds >= 50 ? Color.red : Color.primary)
+                    SoundBars(levels: voice.levels, isRecording: voice.isRecording, color: BubbleColor.color(from: bubbleHex))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
