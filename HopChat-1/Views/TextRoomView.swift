@@ -959,7 +959,7 @@ struct TextRoomView: View {
             return String(localized: "Review the security code change before sending.")
         }
         if group?.isActive == false {
-            return String(localized: "You left left this group.")
+            return String(localized: "You have left this group.")
         }
         return nil
     }
