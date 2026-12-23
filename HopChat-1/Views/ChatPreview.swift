@@ -82,7 +82,7 @@ struct ChatPreview: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .frame(maxWidth: .infinity, minHeight: 0 ,maxHeight: .infinity, alignment: .bottom)
             .clipped()
             .allowsHitTesting(false)
         }
