@@ -93,29 +93,29 @@ final class HopChat_1UITests: XCTestCase {
         let app = launch(.firstRun)
         XCTAssertTrue(app.staticTexts["Welcome to hoppin"].waitForExistence(timeout: 20))
 
-        let skip = app.buttons["Skip"]
+        // Found by identifier, not by text, so rewording a page can't break this.
+        let skip = app.buttons["onboarding.skip"]
         if skip.waitForExistence(timeout: 5) {
             skip.tap()
         } else {
             // Fall back to paging through with Next.
-            let next = app.buttons["Next"]
+            let next = app.buttons["onboarding.next"]
             for _ in 0..<8 where next.exists {
                 next.tap()
             }
         }
 
-        let heading = app.staticTexts["Before You Start"]
-        XCTAssertTrue(heading.waitForExistence(timeout: 10),
+        // The bottom button only becomes "agree" on the terms page.
+        let agree = app.buttons["onboarding.agree"]
+        XCTAssertTrue(agree.waitForExistence(timeout: 10),
                       "skipping onboarding should land on the terms page")
-
-        let agree = app.buttons["Agree and Continue"]
-        XCTAssertTrue(agree.waitForExistence(timeout: 10), "the agree button should exist")
         XCTAssertFalse(agree.isEnabled,
-                       "the terms gate must stay closed until the switch is on")
+                       "the terms gate must stay closed until the terms are ticked")
 
-        let toggle = app.switches.firstMatch
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "the agreement switch should exist")
-        toggle.tap()
+        // Drawn as a tick box, but still a switch to iOS.
+        let terms = app.switches["onboarding.termsToggle"]
+        XCTAssertTrue(terms.waitForExistence(timeout: 5), "the agreement tick box should exist")
+        terms.tap()
 
         let enabled = NSPredicate(format: "isEnabled == true")
         expectation(for: enabled, evaluatedWith: agree)

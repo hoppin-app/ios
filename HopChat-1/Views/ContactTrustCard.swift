@@ -149,22 +149,35 @@ struct ContactTrustCard: View {
         }
     }
 
+    private struct StatusLook {
+        let text: String
+        var symbol: String?
+        let foreground: Color
+        let background: Color
+    }
+
+    private var statusLook: StatusLook {
+        if mode == .scanning {
+            return StatusLook(text: String(localized: "Scanning…"), symbol: "qrcode.viewfinder",
+                              foreground: Palette.muted, background: Palette.surfaceSunken)
+        }
+        switch state {
+        case .verified:
+            return StatusLook(text: String(localized: "Verified"), symbol: "checkmark.seal.fill",
+                              foreground: Palette.accent, background: Palette.accentSoft)
+        case .unverified:
+            return StatusLook(text: String(localized: "Not verified"),
+                              foreground: Palette.muted, background: Palette.surfaceSunken)
+        case .keyChanged:
+            return StatusLook(text: String(localized: "Security code changed"), symbol: "exclamationmark.triangle.fill",
+                              foreground: Palette.warn, background: Palette.warnSoft)
+        }
+    }
+
     /// The website's status pill: says the state in words, and "Scanning…"
     /// while the camera is up.
     private var pill: some View {
-        let look: (text: String, symbol: String?, fg: Color, bg: Color) = {
-            if mode == .scanning {
-                return (String(localized: "Scanning…"), "qrcode.viewfinder", Palette.muted, Palette.surfaceSunken)
-            }
-            switch state {
-            case .verified:
-                return (String(localized: "Verified"), "checkmark.seal.fill", Palette.accent, Palette.accentSoft)
-            case .unverified:
-                return (String(localized: "Not verified"), nil, Palette.muted, Palette.surfaceSunken)
-            case .keyChanged:
-                return (String(localized: "Security code changed"), "exclamationmark.triangle.fill", Palette.warn, Palette.warnSoft)
-            }
-        }()
+        let look = statusLook
         return HStack(spacing: 5) {
             if let symbol = look.symbol {
                 Image(systemName: symbol).font(.caption2.weight(.bold))
@@ -174,9 +187,9 @@ struct ContactTrustCard: View {
         }
         .font(.caption.weight(.semibold))
         .lineLimit(1)
-        .foregroundStyle(look.fg)
+        .foregroundStyle(look.foreground)
         .padding(.horizontal, 10).padding(.vertical, 5)
-        .background(look.bg, in: Capsule())
+        .background(look.background, in: Capsule())
         .animation(motion, value: mode)
     }
 
