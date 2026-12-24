@@ -22,6 +22,7 @@ struct ChatComposer: View {
     /// The draft lives here, not in the chat screen: as the chat's state,
     /// every keystroke redrew the whole conversation.
     @State private var text = ""
+    private static let maxChar = 2000
 
     /// Sending is blocked (unacknowledged key change, keys not ready, …).
     var isSendBlocked: Bool = false
@@ -130,6 +131,10 @@ struct ChatComposer: View {
                 .alignmentGuide(.top) { $0[.bottom] + 6 }
         }
         .onChange(of: text) { _, newValue in
+            if newValue.count > Self.maxChar {
+                text = String(newValue.prefix(Self.maxChar))
+                return
+            }
             // Typing puts the panel away.
             closeAttachments()
             guard !newValue.isEmpty, !isSendBlocked else { return }
@@ -148,10 +153,10 @@ struct ChatComposer: View {
             guard !items.isEmpty else { return }
             Task { await prepare(items) }
         }
-        .onChange(of: isFocused) { _, focused in
+        //.onChange(of: isFocused) { _, focused in
             // Opening the keyboard puts the panel away too.
-            if focused { closeAttachments() }
-        }
+        //    if focused { closeAttachments() }
+        //}
         .onChange(of: attachmentPage) { _, page in
             // The photo grid is too tall to fit above the keyboard.
             if page == .photos { isFocused = false }

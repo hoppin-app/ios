@@ -77,17 +77,13 @@ struct ContentView: View {
             guard !didStartService else { return }
             await service.start()
             didStartService = true
-            #if DEBUG
-            if service.isRegistered { DemoContent.seedIfRequested(store: store, me: service.myPhone) }
-            #endif
+            if service.isRegistered { DemoContent.seedIfNeeded(store: store, trust: .shared, me: service.myPhone) }
             await PushRegistration.shared.refresh()
         }
         .onChange(of: service.isRegistered) { _, registered in
             // Just verified: there was no account to attach a token to before.
             guard registered else { return }
-            #if DEBUG
-            DemoContent.seedIfRequested(store: store, me: service.myPhone)
-            #endif
+            DemoContent.seedIfNeeded(store: store, trust: .shared, me: service.myPhone)
             Task { await PushRegistration.shared.refresh() }
         }
     }

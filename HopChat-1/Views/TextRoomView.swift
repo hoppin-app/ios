@@ -142,11 +142,7 @@ struct TextRoomView: View {
     }
 
     private var isEncryptionReady: Bool {
-        #if DEBUG
-        // Screenshot contacts are made up and have no keys to verify.
-        if DemoContent.isRequested { return true }
-        #endif
-        return kad.isEncryptionReady(for: conversationID)
+        kad.isEncryptionReady(for: conversationID)
     }
 
     private var isSendBlocked: Bool {
