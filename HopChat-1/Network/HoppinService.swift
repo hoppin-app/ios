@@ -738,6 +738,32 @@ final class KademliaService: ObservableObject {
         } else {
             Log.net.debug("Message \(messageID.prefix(8), privacy: .public) still pending, will retry")
         }
+
+        if let person = reached.first(where: { DemoContent.isDemo($0, me: myPhone) }) {
+            answerAsDemo(person, to: message)
+        }
+    }
+
+    /// App Review only: a made-up person reads the message, types and answers.
+    /// The answer comes in the way a real message does once it is decrypted.
+    private func answerAsDemo(_ person: String, to message: StoredMessage) {
+        let conversationID = message.conversationID
+        let groupID = ConversationStore.groupID(from: conversationID)
+        let turn = store.thread(conversationID).count { $0.isFromMe && !$0.id.hasPrefix("demo-") }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.store.updateStatus(messageID: message.id, conversationID: conversationID, to: .read)
+            self?.markTyping(conversationID)
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, self.isRegistered, !self.store.isBlocked(person) else { return }
+            self.typingPeers.remove(conversationID)
+            // Built only now, so it is dated after the message it answers.
+            let payload = ChatPayload(kind: groupID == nil ? .text : .groupText,
+                                      text: DemoContent.answer(to: message.kind, turn: turn),
+                                      groupID: groupID)
+            _ = await self.apply(payload, from: person, envelopeID: UUID().uuidString,
+                                 viaLAN: false, route: DemoContent.route(to: person))
+        }
     }
 
     /// Seals `payload` for one recipient and delivers it: LAN direct when the
@@ -750,6 +776,9 @@ final class KademliaService: ObservableObject {
                              envelopeID: String) async -> MessageRoute? {
         guard isRegistered, phone != myPhone else { return nil }
         guard !store.isBlocked(phone) else { return nil }
+
+        // App Review's made-up people have no phone, so nothing leaves this one.
+        if DemoContent.isDemo(phone, me: myPhone) { return DemoContent.route(to: phone) }
 
         // Never sign or seal with a degraded (empty) key: the non-throwing
         // accessors return "" while the Keychain is locked.
@@ -901,6 +930,10 @@ final class KademliaService: ObservableObject {
             return nil
         }
 
+        if DemoContent.isDemo(phone, me: myPhone) {
+            return applyTrust(DemoContent.certificate(for: phone), for: phone)
+        }
+
         let pinned = trust.pinnedCertificate(for: phone)
         let refreshedAt = certificateRefreshedAt[phone]
         let isFresh = refreshedAt.map { now.timeIntervalSince($0) < 24 * 3600 } ?? false
@@ -999,6 +1032,7 @@ final class KademliaService: ObservableObject {
         let recipients = self.recipients(for: conversationID)
         guard !recipients.isEmpty else { return false }
         return recipients.allSatisfy { phone in
+            if DemoContent.isDemo(phone, me: myPhone) { return true }
             guard !trust.hasPendingKeyChange(phone),
                   let cert = trust.pinnedCertificate(for: phone) else { return false }
             return isPinnedCertificateValid(cert)
@@ -2613,9 +2647,7 @@ final class KademliaService: ObservableObject {
     }
 
     private func presence(for phone: String) -> PresenceStatus {
-        #if DEBUG
-        if let demo = DemoContent.presence(for: phone) { return demo }
-        #endif
+        if let demo = DemoContent.presence(for: phone, me: myPhone) { return demo }
         if let peer = routing.peer(for: phone), peer.isOnline() { return .online }
         if let heard = lastHeardFrom[phone] ?? store.lastMessage(ConversationStore.conversationID(peer: phone))
             .flatMap({ $0.isFromMe ? nil : $0.timestamp }) {

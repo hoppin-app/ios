@@ -229,6 +229,11 @@ nonisolated enum AppConfig {
 
     static let maxGroupMembers = 32
 
+    /// The number App Review signs in with, the relay's `HOPPIN_REVIEW_PHONE`.
+    /// It opens with made-up chats (see `DemoContent`). The number is no
+    /// secret: signing in with it takes a code only Apple and the relay have.
+    static let reviewPhone = "+447700900987"
+
     /// Long-poll hold time requested from the relay, in seconds.
     static let relayFetchWait = 25
 
