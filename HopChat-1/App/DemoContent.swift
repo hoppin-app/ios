@@ -2,25 +2,42 @@
 //  DemoContent.swift
 //  HopChat-1
 //
-//  App Store and website screenshots only. Launching a DEBUG build with
-//  `-hoppinDemo` fills the store with made-up contacts and chats: the App
-//  Store set by default, or the website's single chat with Alex with
-//  `-hoppinDemoScene web`. scripts/capture_screenshots.sh drives both. The numbers are in
-//  Ofcom's drama range (+44 7700 900xxx), so none of them is a real person,
-//  and none has keys: nothing here is ever sent anywhere.
+//  Made-up contacts and chats, for two uses:
 //
-//  Contacts are added once (the store ignores duplicates); the demo chats
-//  are deleted and rebuilt on each launch, so nothing doubles up.
+//  1. App Review. Apple asks for an account with chats in it (guideline
+//     2.1), so signing in with the review number (`AppConfig.reviewPhone`)
+//     fills the app once, and these people answer on their own
+//     (`KademliaService.answerAsDemo`). The App Review notes say so. No other
+//     number ever sees this, and only Apple has the review number's code.
+//  2. Screenshots. A DEBUG build launched with `-hoppinDemo` shows the App
+//     Store set, or the website's single chat with Alex with
+//     `-hoppinDemoScene web`, rebuilt on every launch.
+//     scripts/capture_screenshots.sh drives both.
+//
+//  The numbers are in Ofcom's drama range (+44 7700 900xxx), so none of them
+//  is a real person. Their keys are made up too, and nothing written to them
+//  leaves the phone.
 //
 
-#if DEBUG
+import CryptoKit
 import Foundation
 
 @MainActor
 enum DemoContent {
 
-    static var isRequested: Bool {
+    /// Launched for screenshots. Never in a Release build.
+    static var isScreenshotRun: Bool {
+        #if DEBUG
         ProcessInfo.processInfo.arguments.contains("-hoppinDemo")
+        #else
+        false
+        #endif
+    }
+
+    /// Whether `phone` is one of the made-up people, for whoever is signed in
+    /// as `me`. Always false outside App Review and screenshots.
+    static func isDemo(_ phone: String, me: String) -> Bool {
+        (me == AppConfig.reviewPhone || isScreenshotRun) && people.contains(phone)
     }
 
     private static let maya  = "+447700900101"
@@ -30,38 +47,71 @@ enum DemoContent {
     private static let priya = "+447700900105"
     private static let alex  = "+447700900106"
     private static let siteAlex = "+447700900107"
+    private static let people: Set = [maya, tom, ines, sam, priya, alex, siteAlex]
     private static let groupID = "demo-group-lisbon"
 
-    /// Which set to seed: "store" (default) or "web".
-    static var scene: String {
-        UserDefaults.standard.string(forKey: "hoppinDemoScene") ?? "store"
-    }
-
     /// Maya is "on the same Wi-Fi", so her chat reads as a live direct link.
-    /// On the website, Alex was around a moment ago.
-    static func presence(for phone: String) -> PresenceStatus? {
-        guard isRequested else { return nil }
-        if scene == "web" { return phone == siteAlex ? .recently : .offline }
-        return phone == maya ? .online : .offline
+    /// On the website, Alex was around a moment ago. Nil: work it out as usual.
+    static func presence(for phone: String, me: String) -> PresenceStatus? {
+        guard isDemo(phone, me: me) else { return nil }
+        if phone == maya { return .online }
+        guard isScreenshotRun else { return nil }
+        return phone == siteAlex ? .recently : .offline
     }
 
-    /// Seeds once the account exists, so `me` is the signed-in number.
-    static func seedIfRequested(store: ConversationStore, me: String) {
-        guard isRequested, !me.isEmpty else { return }
+    /// The road a message to one of them is shown to take.
+    static func route(to phone: String) -> MessageRoute { phone == maya ? .direct : .relay }
 
-        // Opening a seeded chat must not try to send receipts to made-up numbers.
-        UserDefaults.standard.set(false, forKey: AppConfig.Keys.sendReadReceipts)
-        UserDefaults.standard.set(false, forKey: AppConfig.Keys.sendTypingIndicators)
+    /// A certificate with a made-up key, so there is a safety number to show.
+    /// Unsigned, so it is worth nothing to the code that checks real ones.
+    static func certificate(for phone: String) -> IdentityCertificate {
+        func key(_ use: String) -> String {
+            Data(SHA256.hash(data: Data("hoppin-demo-\(use)-\(phone)".utf8))).base64EncodedString()
+        }
+        return IdentityCertificate(phone: phone, signingKey: key("signing"), agreementKey: key("agreement"),
+                                   issuedAt: 1_790_000_000, expiresAt: 4_102_444_800,
+                                   serial: "demo", sig: "")
+    }
 
-        let now = Date()
-        // Message times count back from 09:41 today, the status-bar time.
-        let anchor = Calendar.current.date(bySettingHour: 9, minute: 41, second: 0, of: now) ?? now
+    /// What they write back, in turn: each answer points at something to try.
+    static func answer(to kind: MessageKind, turn: Int) -> String {
+        switch kind {
+        case .image: return "Got your photo 👍"
+        case .audio: return "Got your voice message 👍"
+        case .text, .system: break
+        }
+        let answers = [
+            "Got it! I'm a demo contact, so this answer is automatic 🙂",
+            "Try the + for a photo, or the microphone for a voice message.",
+            "Hold a message to reply, copy or delete it.",
+            "Tap my name at the top for our safety number, Block and Report.",
+        ]
+        return answers[max(turn - 1, 0) % answers.count]
+    }
+
+    /// Fills the app once the account exists, so `me` is the signed-in number.
+    /// Screenshots start over on every launch; the reviewer's chats are kept.
+    static func seedIfNeeded(store: ConversationStore, trust: TrustStore, me: String) {
+        let isReview = me == AppConfig.reviewPhone && !store.contacts.contains { people.contains($0.phone) }
+        guard !me.isEmpty, isReview || isScreenshotRun else { return }
+
+        for phone in people { trust.evaluate(certificate(for: phone)) }
+
+        // Relay time, like every real message: a reviewer's iPad has had its
+        // clock 16 days ahead, and the chats must still sort before new ones.
+        let now = ServerClock.now()
+        // In screenshots, times count back from 09:41 today, the status-bar time.
+        let anchor = isScreenshotRun
+            ? Calendar.current.date(bySettingHour: 9, minute: 41, second: 0, of: now) ?? now
+            : now
         func ago(_ minutes: Double) -> Date { anchor.addingTimeInterval(-minutes * 60) }
 
-        if scene == "web" {
+        #if DEBUG
+        if isScreenshotRun, UserDefaults.standard.string(forKey: "hoppinDemoScene") == "web" {
             seedWebsite(store: store, me: me, now: now, ago: ago)
             return
         }
+        #endif
 
         for (phone, name, days) in [(maya, "Maya Thompson", 40.0), (tom, "Tom Brennan", 30),
                                     (ines, "Inês Duarte", 25), (sam, "Sam Okafor", 20),
@@ -75,7 +125,7 @@ enum DemoContent {
                                     admins: [me],
                                     createdAt: now.addingTimeInterval(-9 * 86_400)))
 
-        // Rebuilt on every launch, so edits to the script below always show.
+        // Rebuilt from nothing, so edits to the script below always show.
         let lisbon = ConversationStore.conversationID(group: groupID)
         for conversationID in [maya, tom, ines, sam, priya, alex, lisbon] {
             store.deleteConversation(conversationID)
@@ -134,6 +184,7 @@ enum DemoContent {
         add(alex, from: alex, "Thank you 😊", 4_380)
     }
 
+    #if DEBUG
     /// The website's story: Alex asks how a feature is going, then dinner.
     /// The last line is the one the site's notification mock shows arriving
     /// (Journey.tsx), so the two change together.
@@ -162,5 +213,5 @@ enum DemoContent {
                 route: .relay))
         }
     }
+    #endif
 }
-#endif
